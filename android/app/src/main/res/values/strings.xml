@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">ApliDeber</string>
+    <string name="widget_description">Tareas programadas para hoy en ApliDeber</string>
+</resources>

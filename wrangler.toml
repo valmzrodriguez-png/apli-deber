@@ -1,0 +1,14 @@
+name = "aplideber-group-sync"
+main = "server/cloudflare_worker.mjs"
+compatibility_date = "2025-05-01"
+
+[vars]
+MEMBER_TTL_SECONDS = "45"
+
+[[durable_objects.bindings]]
+name = "GROUP_ROOMS"
+class_name = "GroupRoom"
+
+[[migrations]]
+tag = "v1"
+new_classes = ["GroupRoom"]

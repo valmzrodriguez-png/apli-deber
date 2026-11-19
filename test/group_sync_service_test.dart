@@ -1,0 +1,372 @@
+import 'dart:convert';
+
+import 'package:aplideber/data/models/academic_task.dart';
+import 'package:aplideber/data/models/group_member.dart';
+import 'package:aplideber/services/group_sync_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  final GroupMember ana = GroupMember(
+    id: 'ana-id',
+    name: 'Ana',
+    email: 'ana@example.com',
+    updatedAt: _fixedDate,
+  );
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+  });
+
+  test('configura y persiste la URL del servidor entre instancias', () async {
+    final GroupSyncService first = GroupSyncService(
+      client: MockClient((http.Request request) async {
+        return http.Response('{}', 200);
+      }),
+    );
+    await first.initialize();
+    await first.configure(baseUrl: 'localhost:8080/', apiKey: 'clave');
+
+    expect(first.isRemote, isTrue);
+    expect(first.baseUrl, 'http://localhost:8080');
+    expect(first.apiKey, 'clave');
+
+    final GroupSyncService second = GroupSyncService(
+      client: MockClient((http.Request request) async {
+        return http.Response('{}', 200);
+      }),
+    );
+    await second.initialize();
+    expect(second.baseUrl, 'http://localhost:8080');
+    expect(second.apiKey, 'clave');
+  });
+
+  test('rechaza URLs inválidas', () async {
+    final GroupSyncService service = GroupSyncService(
+      client: MockClient((http.Request request) async {
+        return http.Response('{}', 200);
+      }),
+    );
+    await service.initialize();
+
+    await expectLater(
+      service.configure(baseUrl: 'ftp://servidor'),
+      throwsA(isA<GroupSyncException>()),
+    );
+  });
+
+  test('syncGroup envía identidad y parsea miembros y tareas', () async {
+    late Map<String, dynamic> sentMember;
+    final GroupSyncService service = GroupSyncService(
+      baseUrl: 'https://groups.example.com',
+      apiKey: 'secreta',
+      client: MockClient((http.Request request) async {
+        expect(request.method, 'POST');
+        expect(request.url.path, '/groups/WTGDED/sync');
+        expect(request.headers['Authorization'], 'Bearer secreta');
+        sentMember = jsonDecode(request.body)['member'] as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'code': 'WTGDED',
+            'revision': 7,
+            'serverTime': '2026-01-01T12:00:00.000Z',
+            'memberTtlSeconds': 45,
+            'members': <Map<String, dynamic>>[
+              ana.toJson(),
+              GroupMember(
+                id: 'beto-id',
+                name: 'Beto',
+                email: 'beto@example.com',
+                updatedAt: _fixedDate,
+              ).toJson(),
+            ],
+            'tasks': <Map<String, dynamic>>[
+              _taskJson(id: 'task-1', ownerId: 'ana-id'),
+            ],
+          }),
+          200,
+          headers: <String, String>{'content-type': 'application/json'},
+        );
+      }),
+    );
+    await service.initialize();
+
+    final snapshot = await service.syncGroup('wtgded', ana);
+
+    expect(sentMember['id'], 'ana-id');
+    expect(snapshot.code, 'WTGDED');
+    expect(snapshot.revision, 7);
+    expect(snapshot.members.map((GroupMember m) => m.id), <String>[
+      'ana-id',
+      'beto-id',
+    ]);
+    expect(snapshot.tasks.single.id, 'task-1');
+    expect(snapshot.tasks.single.isGroup, isTrue);
+  });
+
+  test('syncGroup envía id estable, nombre visible y lastSeen', () async {
+    late Map<String, dynamic> sentMember;
+    final GroupSyncService service = GroupSyncService(
+      baseUrl: 'https://groups.example.com',
+      client: MockClient((http.Request request) async {
+        sentMember = jsonDecode(request.body)['member'] as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'code': 'WTGDED',
+            'revision': 1,
+            'members': <dynamic>[],
+            'tasks': <dynamic>[],
+          }),
+          200,
+          headers: <String, String>{'content-type': 'application/json'},
+        );
+      }),
+    );
+    await service.initialize();
+
+    await service.syncGroup(
+      'wtgded',
+      GroupMember(
+        id: '  ana-id  ',
+        name: '',
+        email: 'ana@example.com',
+        updatedAt: _fixedDate,
+      ),
+    );
+
+    expect(sentMember['id'], 'ana-id');
+    expect(sentMember['name'], 'ana');
+    expect(sentMember['email'], 'ana@example.com');
+    expect(DateTime.tryParse(sentMember['lastSeen'] as String), isNotNull);
+    expect(DateTime.tryParse(sentMember['updatedAt'] as String), _fixedDate);
+  });
+
+  test('un código inexistente devuelve un mensaje controlado', () async {
+    final GroupSyncService service = GroupSyncService(
+      baseUrl: 'https://groups.example.com',
+      client: MockClient((http.Request request) async {
+        return http.Response(
+          jsonEncode(<String, String>{'error': 'Grupo no encontrado'}),
+          404,
+          headers: <String, String>{'content-type': 'application/json'},
+        );
+      }),
+    );
+    await service.initialize();
+
+    await expectLater(
+      service.syncGroup('NOPE', ana),
+      throwsA(
+        isA<GroupSyncException>().having(
+          (GroupSyncException error) => error.message,
+          'message',
+          contains('no existe'),
+        ),
+      ),
+    );
+  });
+
+  test('un error remoto no cae silenciosamente al modo local', () async {
+    final GroupSyncService remote = GroupSyncService(
+      baseUrl: 'https://groups.example.com',
+      client: MockClient((http.Request request) async {
+        return http.Response(
+          jsonEncode(<String, String>{'error': 'Servidor caído'}),
+          503,
+          headers: <String, String>{'content-type': 'application/json'},
+        );
+      }),
+    );
+    await remote.initialize();
+
+    await expectLater(
+      remote.upsertTask('WTGDED', _task(id: 'task-1')),
+      throwsA(
+        isA<GroupSyncException>().having(
+          (GroupSyncException error) => error.statusCode,
+          'statusCode',
+          503,
+        ),
+      ),
+    );
+
+    final GroupSyncService local = GroupSyncService(
+      client: MockClient((http.Request request) async {
+        return http.Response('{}', 200);
+      }),
+    );
+    await local.initialize();
+    final snapshot = await local.syncGroup('WTGDED', ana);
+    expect(snapshot.tasks, isEmpty);
+  });
+
+  test('las tareas individuales nunca se envían al servidor', () async {
+    final GroupSyncService service = GroupSyncService(
+      baseUrl: 'https://groups.example.com',
+      client: MockClient((http.Request request) async {
+        fail('No debería hacerse ninguna petición HTTP.');
+      }),
+    );
+    await service.initialize();
+
+    await expectLater(
+      service.upsertTask(
+        'WTGDED',
+        _task(id: 'private', scope: TaskScope.individual),
+      ),
+      throwsA(isA<GroupSyncException>()),
+    );
+  });
+
+  test('groupRevisions interpreta los eventos SSE del grupo', () async {
+    final GroupSyncService service = GroupSyncService(
+      baseUrl: 'https://groups.example.com',
+      client: MockClient.streaming((
+        http.BaseRequest request,
+        http.ByteStream bodyStream,
+      ) async {
+        expect(request.method, 'GET');
+        expect(request.url.path, '/groups/WTGDED/events');
+        expect(request.headers['Accept'], 'text/event-stream');
+        return http.StreamedResponse(
+          Stream<List<int>>.fromIterable(<List<int>>[
+            utf8.encode('retry: 2000\n\n'),
+            utf8.encode('event: revision\ndata: {"revision":4}\n\n'),
+          ]),
+          200,
+          headers: <String, String>{
+            'content-type': 'text/event-stream; charset=utf-8',
+          },
+        );
+      }),
+    );
+    await service.initialize();
+
+    final int revision = await service.groupRevisions('WTGDED').first;
+
+    expect(revision, 4);
+  });
+
+  test('el modo local conserva tareas y miembros en el dispositivo', () async {
+    final GroupSyncService service = GroupSyncService(
+      client: MockClient((http.Request request) async {
+        fail('El modo local no debe usar HTTP.');
+      }),
+    );
+    await service.initialize();
+
+    await service.syncGroup('WTGDED', ana);
+    await service.upsertTask('WTGDED', _task(id: 'local-task'));
+    final snapshot = await service.syncGroup('WTGDED', ana);
+
+    expect(snapshot.members.single.id, 'ana-id');
+    expect(snapshot.tasks.single.id, 'local-task');
+  });
+
+  test('envía mensajes, comentarios y el gato al servidor', () async {
+    final List<String> paths = <String>[];
+    final GroupSyncService service = GroupSyncService(
+      baseUrl: 'https://groups.example.com',
+      client: MockClient((http.Request request) async {
+        paths.add(request.url.path);
+        final Map<String, dynamic> body = jsonDecode(request.body) as Map<String, dynamic>;
+        if (request.url.path.endsWith('/messages')) {
+          return http.Response(
+            jsonEncode(body['message']),
+            200,
+            headers: <String, String>{'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path.contains('/cats/')) {
+          return http.Response(
+            jsonEncode(body['comment']),
+            200,
+            headers: <String, String>{'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode(body),
+          200,
+          headers: <String, String>{'content-type': 'application/json'},
+        );
+      }),
+    );
+    await service.initialize();
+
+    final message = await service.sendMessage(
+      'WTGDED',
+      ana,
+      'Hola equipo',
+      id: 'message-1',
+    );
+    final comment = await service.addCatComment(
+      'WTGDED',
+      ana,
+      'beto-id',
+      'Buen trabajo',
+      id: 'comment-1',
+    );
+    final member = await service.updateMemberCat(
+      'WTGDED',
+      GroupMember(
+        id: ana.id,
+        name: ana.name,
+        email: ana.email,
+        updatedAt: _fixedDate,
+        catName: 'Misu',
+        catStyleId: 'orange',
+      ),
+    );
+
+    expect(message.text, 'Hola equipo');
+    expect(comment.text, 'Buen trabajo');
+    expect(member.catName, 'Misu');
+    expect(paths, contains('/groups/WTGDED/messages'));
+    expect(paths, contains('/groups/WTGDED/cats/beto-id/comments'));
+    expect(paths, contains('/groups/WTGDED/members'));
+  });
+}
+
+final DateTime _fixedDate = DateTime.utc(2026, 1, 1, 12);
+
+AcademicTask _task({required String id, TaskScope scope = TaskScope.group}) {
+  return AcademicTask(
+    id: id,
+    title: 'Tarea $id',
+    description: '',
+    subjectId: 'math',
+    dueAt: _fixedDate.add(const Duration(days: 1)),
+    isCompleted: false,
+    completedAt: null,
+    reminderMinutesBefore: 30,
+    notificationId: 1,
+    createdAt: _fixedDate,
+    scope: scope,
+    ownerId: 'ana-id',
+    ownerName: 'Ana',
+    groupId: scope == TaskScope.group ? 'WTGDED' : null,
+  );
+}
+
+Map<String, dynamic> _taskJson({required String id, required String ownerId}) {
+  return <String, dynamic>{
+    'id': id,
+    'title': 'Tarea $id',
+    'description': '',
+    'subjectId': 'math',
+    'dueAt': '2026-01-02T12:00:00.000Z',
+    'isCompleted': false,
+    'completedAt': null,
+    'reminderMinutesBefore': 30,
+    'notificationId': 1,
+    'createdAt': '2026-01-01T12:00:00.000Z',
+    'scope': 'group',
+    'ownerId': ownerId,
+    'ownerName': 'Ana',
+    'groupId': 'WTGDED',
+  };
+}
