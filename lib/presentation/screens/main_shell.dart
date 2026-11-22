@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../services/alarm_alert_service.dart';
 import '../../services/notification_service.dart';
 import '../controllers/activity_controller.dart';
+import '../controllers/auth_controller.dart';
 import '../widgets/cat_mascot_widget.dart';
 import 'calendar_screen.dart';
+import 'group_chat_screen.dart';
 import 'home_screen.dart';
 import 'more_screen.dart';
 import 'study_screen.dart';
@@ -22,12 +26,11 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   int _currentIndex = 0;
   AlarmAlert? _activeAlert;
 
-  static const List<Widget> _screens = <Widget>[
+  static const List<Widget> _baseScreens = <Widget>[
     HomeScreen(),
     CalendarScreen(),
     TasksScreen(),
     StudyScreen(),
-    MoreScreen(),
   ];
 
   @override
@@ -56,19 +59,67 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    if (state != AppLifecycleState.resumed || !mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final ActivityController controller = context.read<ActivityController>();
-      controller.refreshHomeWidget();
-      controller.refreshGroup();
-    }
+      unawaited(controller.refreshHomeWidget());
+      unawaited(controller.refreshGroup());
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    final bool showGroupChat = context.select<AuthController, bool>(
+      (AuthController auth) =>
+          auth.user?.groupMode == true &&
+          (auth.user?.groupCode ?? '').isNotEmpty,
+    );
+    final int moreIndex = showGroupChat ? 5 : 4;
+    final int selectedIndex = _currentIndex > moreIndex ? moreIndex : _currentIndex;
+    final List<Widget> screens = <Widget>[
+      ..._baseScreens,
+      if (showGroupChat) const GroupChatScreen(),
+      const MoreScreen(),
+    ];
+    final List<NavigationDestination> destinations = <NavigationDestination>[
+      const NavigationDestination(
+        icon: Icon(Icons.home_outlined),
+        selectedIcon: Icon(Icons.home_rounded),
+        label: 'Inicio',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.calendar_month_outlined),
+        selectedIcon: Icon(Icons.calendar_month_rounded),
+        label: 'Calendario',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.checklist_rounded),
+        selectedIcon: Icon(Icons.fact_check_rounded),
+        label: 'Tareas',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.auto_awesome_outlined),
+        selectedIcon: Icon(Icons.auto_awesome_rounded),
+        label: 'Estudio',
+      ),
+      if (showGroupChat)
+        const NavigationDestination(
+          icon: Icon(Icons.chat_bubble_outline_rounded),
+          selectedIcon: Icon(Icons.chat_bubble_rounded),
+          label: 'Chat',
+        ),
+      const NavigationDestination(
+        icon: Icon(Icons.grid_view_outlined),
+        selectedIcon: Icon(Icons.grid_view_rounded),
+        label: 'Más',
+      ),
+    ];
+
     return Scaffold(
       body: Stack(
         children: <Widget>[
-          IndexedStack(index: _currentIndex, children: _screens),
+          IndexedStack(index: selectedIndex, children: screens),
           if (_activeAlert != null)
             Positioned(
               top: MediaQuery.paddingOf(context).top + kToolbarHeight + 84,
@@ -112,37 +163,12 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
         ],
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
+        selectedIndex: selectedIndex,
         onDestinationSelected: (int index) {
+          if (!mounted) return;
           setState(() => _currentIndex = index);
         },
-        destinations: const <NavigationDestination>[
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home_rounded),
-            label: 'Inicio',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.calendar_month_outlined),
-            selectedIcon: Icon(Icons.calendar_month_rounded),
-            label: 'Calendario',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.checklist_rounded),
-            selectedIcon: Icon(Icons.fact_check_rounded),
-            label: 'Tareas',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.auto_awesome_outlined),
-            selectedIcon: Icon(Icons.auto_awesome_rounded),
-            label: 'Estudio',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.grid_view_outlined),
-            selectedIcon: Icon(Icons.grid_view_rounded),
-            label: 'Más',
-          ),
-        ],
+        destinations: destinations,
       ),
     );
   }

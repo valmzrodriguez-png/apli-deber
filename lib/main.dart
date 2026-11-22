@@ -28,28 +28,14 @@ Future<void> main() async {
   await controller.setSettings(settings.settings);
   await NotificationService.instance.consumeLaunchResponse();
 
-  auth.addListener(() {
-    scheduleMicrotask(() async {
-      try {
-        await controller.setSession(auth.user);
-        await settings.setSession(auth.user);
-        await study.setSession(auth.user);
-      } catch (error, stackTrace) {
-        debugPrint('No se pudo actualizar la sesión: $error');
-        debugPrint('$stackTrace');
-      }
-    });
-  });
-  settings.addListener(() {
-    scheduleMicrotask(() async {
-      try {
-        await controller.setSettings(settings.settings);
-      } catch (error, stackTrace) {
-        debugPrint('No se pudo aplicar la configuración: $error');
-        debugPrint('$stackTrace');
-      }
-    });
-  });
+  final _SessionCoordinator coordinator = _SessionCoordinator(
+    auth: auth,
+    settings: settings,
+    study: study,
+    activity: controller,
+  );
+  auth.addListener(coordinator.requestAuth);
+  settings.addListener(coordinator.requestSettings);
 
   runApp(
     MultiProvider(
@@ -62,4 +48,62 @@ Future<void> main() async {
       child: const ApliDeberApp(),
     ),
   );
+}
+
+class _SessionCoordinator {
+  _SessionCoordinator({
+    required this.auth,
+    required this.settings,
+    required this.study,
+    required this.activity,
+  });
+
+  final AuthController auth;
+  final SettingsController settings;
+  final StudyController study;
+  final ActivityController activity;
+
+  bool _running = false;
+  bool _authPending = false;
+  bool _settingsPending = false;
+
+  void requestAuth() {
+    _authPending = true;
+    _run();
+  }
+
+  void requestSettings() {
+    _settingsPending = true;
+    _run();
+  }
+
+  void _run() {
+    if (_running) return;
+    _running = true;
+    scheduleMicrotask(() async {
+      try {
+        while (_authPending || _settingsPending) {
+          final bool applyAuth = _authPending;
+          final bool applySettings = _settingsPending;
+          _authPending = false;
+          _settingsPending = false;
+          if (applyAuth) {
+            await activity.setSession(auth.user);
+            await settings.setSession(auth.user);
+            await study.setSession(auth.user);
+            await activity.setSettings(settings.settings);
+          }
+          if (applySettings) {
+            await activity.setSettings(settings.settings);
+          }
+        }
+      } catch (error, stackTrace) {
+        debugPrint('No se pudo actualizar la sesión: $error');
+        debugPrint('$stackTrace');
+      } finally {
+        _running = false;
+        if (_authPending || _settingsPending) _run();
+      }
+    });
+  }
 }

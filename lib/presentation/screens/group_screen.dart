@@ -14,12 +14,12 @@ import '../../data/models/group_member.dart';
 import '../../services/group_sync_service.dart';
 import '../controllers/activity_controller.dart';
 import '../controllers/auth_controller.dart';
-import '../controllers/settings_controller.dart';
 import '../widgets/cat_mascot_widget.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/section_header.dart';
 import '../widgets/task_tile.dart';
 import 'add_edit_task_screen.dart';
+import 'group_chat_screen.dart';
 
 class GroupScreen extends StatefulWidget {
   const GroupScreen({super.key});
@@ -133,11 +133,7 @@ class _GroupScreenState extends State<GroupScreen> {
 
   bool _isMe(GroupMember member, AppUser? user) {
     if (user == null) return false;
-    if (member.id.trim().toLowerCase() == user.id.trim().toLowerCase()) {
-      return true;
-    }
-    return member.displayName.trim().toLowerCase() ==
-        user.displayName.trim().toLowerCase();
+    return member.id.trim().toLowerCase() == user.id.trim().toLowerCase();
   }
 
   String _groupProgress(AcademicTask task, List<GroupMember> members) {
@@ -154,6 +150,15 @@ class _GroupScreenState extends State<GroupScreen> {
         )
         .toSet();
     return 'Avance grupal: ${done.length} de ${members.length} miembros';
+  }
+
+  Future<void> _openChat({String? catOwnerId}) async {
+    if (!_active) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => GroupChatScreen(focusCatOwnerId: catOwnerId),
+      ),
+    );
   }
 
   Future<void> _sendChat() async {
@@ -175,7 +180,6 @@ class _GroupScreenState extends State<GroupScreen> {
 
   Future<void> _editMyCat() async {
     final ActivityController activity = context.read<ActivityController>();
-    final SettingsController settings = context.read<SettingsController>();
     final TextEditingController nameController = TextEditingController(
       text: activity.myCatName,
     );
@@ -243,8 +247,6 @@ class _GroupScreenState extends State<GroupScreen> {
     if (saved != true || !_isActive) return;
     _safeSetState(() => _busy = true);
     try {
-      await settings.setCatName(newName);
-      await settings.setCatColorStyle(selected);
       await activity.updateMyCat(name: newName, style: selected);
       if (!_isActive) return;
       _showMessage('Tu gato quedó actualizado para el grupo.');
@@ -258,6 +260,14 @@ class _GroupScreenState extends State<GroupScreen> {
 
   Future<void> _addCatComment(GroupMember member) async {
     final ActivityController activity = context.read<ActivityController>();
+    final bool stale =
+        member.id.startsWith('name:') ||
+        DateTime.now().toUtc().difference(member.lastSeen.toUtc()) >
+            const Duration(minutes: 4);
+    if (stale) {
+      _showMessage('Ese miembro ya no está activo. Actualiza el grupo.');
+      return;
+    }
     final TextEditingController commentController = TextEditingController();
     final bool? saved = await showDialog<bool>(
       context: context,
@@ -380,6 +390,11 @@ class _GroupScreenState extends State<GroupScreen> {
                       icon: const Icon(Icons.comment_rounded, size: 15),
                       label: const Text('Comentar'),
                     ),
+                    TextButton.icon(
+                      onPressed: () => _openChat(catOwnerId: member.id),
+                      icon: const Icon(Icons.chat_bubble_outline_rounded, size: 15),
+                      label: const Text('Hablar'),
+                    ),
                   ],
                 ),
               ],
@@ -393,17 +408,29 @@ class _GroupScreenState extends State<GroupScreen> {
   Widget _buildChatSection(
     ActivityController controller,
     AppUser? user,
-    ThemeData theme,
-  ) {
+    ThemeData theme, {
+    required bool remoteSync,
+  }) {
     final List<GroupChatMessage> messages = controller.groupMessages;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        SectionHeader(
-          title: 'Chat del grupo',
-          subtitle: messages.isEmpty
-              ? 'Escribe el primer mensaje'
-              : '${messages.length} ${messages.length == 1 ? 'mensaje' : 'mensajes'}',
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: SectionHeader(
+                title: 'Chat del grupo',
+                subtitle: messages.isEmpty
+                    ? 'Escribe el primer mensaje'
+                    : '${messages.length} ${messages.length == 1 ? 'mensaje' : 'mensajes'}',
+              ),
+            ),
+            TextButton.icon(
+              onPressed: () => _openChat(),
+              icon: const Icon(Icons.open_in_new_rounded, size: 16),
+              label: const Text('Abrir chat'),
+            ),
+          ],
         ),
         Container(
           padding: const EdgeInsets.all(12),
@@ -421,7 +448,9 @@ class _GroupScreenState extends State<GroupScreen> {
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   child: Text(
-                    'El chat del grupo aparecerá aquí y se guarda en el servidor.',
+                    remoteSync
+                        ? 'El chat aparecerá aquí y se sincroniza con el servidor.'
+                        : 'El chat aparecerá aquí y se guarda en este dispositivo.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 11.5,
@@ -461,7 +490,9 @@ class _GroupScreenState extends State<GroupScreen> {
                             : CrossAxisAlignment.start,
                         children: <Widget>[
                           Text(
-                            message.memberName,
+                            message.isCat
+                                ? '🐱 ${message.memberName}'
+                                : message.memberName,
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w800,
@@ -666,6 +697,12 @@ class _GroupScreenState extends State<GroupScreen> {
           ],
           if (remoteSync && syncError != null) ...<Widget>[
             _GroupErrorBanner(
+              title: switch (controller.groupSyncFailure) {
+                GroupSyncFailure.groupMissing => 'El código no existe',
+                GroupSyncFailure.unauthorized => 'Acceso al servidor',
+                GroupSyncFailure.memberMissing => 'Miembro no disponible',
+                _ => 'Sin conexión con el grupo',
+              },
               message: syncError,
               onRetry: _sync,
               onConfigure: _configureServer,
@@ -750,7 +787,10 @@ class _GroupScreenState extends State<GroupScreen> {
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          controller.groupSyncBaseUrl,
+                          '${controller.groupSyncBaseUrl}'
+                          '${controller.groupSyncUsesEnvironment
+                              ? ' (compilada)'
+                              : ''}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -922,7 +962,7 @@ class _GroupScreenState extends State<GroupScreen> {
             ),
           const SizedBox(height: 22),
           if (user?.groupMode ?? false)
-            _buildChatSection(controller, user, theme),
+            _buildChatSection(controller, user, theme, remoteSync: remoteSync),
         ],
       ),
     );
@@ -1093,7 +1133,8 @@ class _GroupScreenState extends State<GroupScreen> {
                 const SizedBox(height: 10),
                 Text(
                   'Déjala vacía si tu backend no usa APLIDEBER_API_KEY. '
-                  'Si borras la URL, la app vuelve al modo local.',
+                  'Si borras la URL, se usa APLIDEBER_API_URL si se compiló; '
+                  'si no hay ninguna, la app vuelve al modo local.',
                   style: TextStyle(
                     fontSize: 11,
                     color: Theme.of(dialogContext).colorScheme.onSurfaceVariant,
@@ -1103,6 +1144,35 @@ class _GroupScreenState extends State<GroupScreen> {
             ),
           ),
           actions: <Widget>[
+            TextButton.icon(
+              onPressed: () async {
+                try {
+                  await controller.testGroupServer(
+                    baseUrl: urlController.text,
+                    apiKey: keyController.text,
+                  );
+                  if (!dialogContext.mounted) return;
+                  ScaffoldMessenger.of(dialogContext).showSnackBar(
+                    const SnackBar(
+                      content: Text('El servidor respondió correctamente.'),
+                    ),
+                  );
+                } catch (error) {
+                  if (!dialogContext.mounted) return;
+                  ScaffoldMessenger.of(dialogContext).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        error is GroupSyncException
+                            ? error.message
+                            : 'No se pudo conectar con el servidor.',
+                      ),
+                    ),
+                  );
+                }
+              },
+              icon: const Icon(Icons.wifi_find_rounded, size: 16),
+              label: const Text('Probar'),
+            ),
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
               child: const Text('Cancelar'),
@@ -1223,11 +1293,13 @@ class _GroupLocalBanner extends StatelessWidget {
 
 class _GroupErrorBanner extends StatelessWidget {
   const _GroupErrorBanner({
+    required this.title,
     required this.message,
     required this.onRetry,
     required this.onConfigure,
   });
 
+  final String title;
   final String message;
   final VoidCallback onRetry;
   final VoidCallback onConfigure;
@@ -1257,7 +1329,7 @@ class _GroupErrorBanner extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Sin conexión con el grupo',
+                  title,
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w800,

@@ -98,6 +98,7 @@ void main() {
     final snapshot = await service.syncGroup('wtgded', ana);
 
     expect(sentMember['id'], 'ana-id');
+    expect(sentMember.containsKey('catComments'), isFalse);
     expect(snapshot.code, 'WTGDED');
     expect(snapshot.revision, 7);
     expect(snapshot.members.map((GroupMember m) => m.id), <String>[
@@ -268,12 +269,15 @@ void main() {
   });
 
   test('envía mensajes, comentarios y el gato al servidor', () async {
-    final List<String> paths = <String>[];
+    final Map<String, Map<String, dynamic>> sentBodies =
+        <String, Map<String, dynamic>>{};
     final GroupSyncService service = GroupSyncService(
       baseUrl: 'https://groups.example.com',
       client: MockClient((http.Request request) async {
-        paths.add(request.url.path);
-        final Map<String, dynamic> body = jsonDecode(request.body) as Map<String, dynamic>;
+        sentBodies[request.url.path] =
+            jsonDecode(request.body) as Map<String, dynamic>;
+        final Map<String, dynamic> body =
+            sentBodies[request.url.path] ?? <String, dynamic>{};
         if (request.url.path.endsWith('/messages')) {
           return http.Response(
             jsonEncode(body['message']),
@@ -302,6 +306,7 @@ void main() {
       ana,
       'Hola equipo',
       id: 'message-1',
+      isCat: true,
     );
     final comment = await service.addCatComment(
       'WTGDED',
@@ -323,11 +328,108 @@ void main() {
     );
 
     expect(message.text, 'Hola equipo');
+    expect(message.isCat, isTrue);
     expect(comment.text, 'Buen trabajo');
     expect(member.catName, 'Misu');
-    expect(paths, contains('/groups/WTGDED/messages'));
-    expect(paths, contains('/groups/WTGDED/cats/beto-id/comments'));
-    expect(paths, contains('/groups/WTGDED/members'));
+    expect(sentBodies, containsPair('/groups/WTGDED/messages', anything));
+    expect(
+      sentBodies,
+      containsPair('/groups/WTGDED/cats/beto-id/comments', anything),
+    );
+    expect(sentBodies, containsPair('/groups/WTGDED/members', anything));
+
+    final Map<String, dynamic> messageBody =
+        sentBodies['/groups/WTGDED/messages']!;
+    final Map<String, dynamic> commentBody =
+        sentBodies['/groups/WTGDED/cats/beto-id/comments']!;
+    final Map<String, dynamic> memberBody = sentBodies['/groups/WTGDED/members']!;
+    expect(messageBody['actorId'], 'ana-id');
+    expect(messageBody['message']['isCat'], isTrue);
+    expect(commentBody['actorId'], 'ana-id');
+    expect(commentBody['comment']['memberId'], 'ana-id');
+    expect(memberBody['memberId'], 'ana-id');
+    expect(memberBody['actorId'], 'ana-id');
+    expect(memberBody['catStyleId'], 'orange');
+    expect(memberBody.containsKey('catComments'), isFalse);
+  });
+
+  test('prueba la conexión sin cambiar la configuración guardada', () async {
+    late Uri requestedUri;
+    final GroupSyncService service = GroupSyncService(
+      baseUrl: 'https://servidor-antiguo.example.com',
+      client: MockClient((http.Request request) async {
+        requestedUri = request.url;
+        return http.Response(
+          jsonEncode(<String, dynamic>{'version': 4}),
+          200,
+          headers: <String, String>{'content-type': 'application/json'},
+        );
+      }),
+    );
+    await service.initialize();
+
+    await service.testConnection(
+      baseUrl: 'http://localhost:8787/',
+      apiKey: 'temporal',
+    );
+
+    expect(requestedUri.path, '/health');
+    expect(requestedUri.host, 'localhost');
+    expect(requestedUri.port, 8787);
+    expect(service.baseUrl, 'https://servidor-antiguo.example.com');
+    expect(service.apiKey, isEmpty);
+  });
+
+  test('distingue errores de gato, permisos y grupo', () async {
+    final GroupSyncService service = GroupSyncService(
+      baseUrl: 'https://groups.example.com',
+      client: MockClient((http.Request request) async {
+        if (request.url.path.contains('/cats/')) {
+          return http.Response(
+            jsonEncode(<String, String>{
+              'error': 'El gato de ese miembro no existe.',
+            }),
+            404,
+            headers: <String, String>{'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode(<String, String>{
+            'error': 'Solo el dueño puede editar este gato.',
+          }),
+          403,
+          headers: <String, String>{'content-type': 'application/json'},
+        );
+      }),
+    );
+    await service.initialize();
+
+    await expectLater(
+      service.addCatComment('WTGDED', ana, 'otro-id', 'Hola'),
+      throwsA(
+        isA<GroupSyncException>()
+            .having(
+              (GroupSyncException error) => error.reason,
+              'reason',
+              GroupSyncFailure.memberMissing,
+            )
+            .having(
+              (GroupSyncException error) => error.message,
+              'message',
+              isNot(contains('código de grupo')),
+            ),
+      ),
+    );
+    await expectLater(
+      service.updateMemberCat('WTGDED', ana),
+      throwsA(
+        isA<GroupSyncException>().having(
+          (GroupSyncException error) => error.reason,
+          'reason',
+          GroupSyncFailure.unauthorized,
+        ),
+      ),
+    );
   });
 }
 

@@ -12,7 +12,7 @@ const DATA_FILE = process.env.APLIDEBER_DATA_FILE
   : path.join(__dirname, 'data', 'groups.json');
 const MEMBER_TTL_MS = Math.max(
   15000,
-  Number(process.env.APLIDEBER_MEMBER_TTL_SECONDS || 45) * 1000,
+  Number(process.env.APLIDEBER_MEMBER_TTL_SECONDS || 180) * 1000,
 );
 const MAX_BODY_BYTES = 1024 * 1024;
 const GROUP_CODE_PATTERN = /^[A-Z0-9]{4,12}$/;
@@ -29,7 +29,7 @@ function normalizeCode(value) {
 }
 
 function emptyDatabase() {
-  return { version: 3, groups: {} };
+  return { version: 4, groups: {} };
 }
 
 function limitText(value, max) {
@@ -64,7 +64,7 @@ function normalizeComments(raw, fallback = []) {
     .slice(-50);
 }
 
-function normalizeMember(raw, previous = null) {
+function normalizeMember(raw, previous = null, options = {}) {
   if (!raw || typeof raw !== 'object') return null;
   const id = String(raw.id || '').trim();
   if (!id) return null;
@@ -73,21 +73,26 @@ function normalizeMember(raw, previous = null) {
   const hasCatStyle = Object.prototype.hasOwnProperty.call(raw, 'catStyleId');
   const hasComments = Object.prototype.hasOwnProperty.call(raw, 'catComments');
   const incomingComments = hasComments ? normalizeComments(raw.catComments) : [];
+  const preserveCat = options.preserveCat === true;
+  const preserveComments = options.preserveComments === true;
+  const catName = hasCatName && limitText(raw.catName, 24)
+    ? limitText(raw.catName, 24)
+    : previous?.catName || 'Gatito';
+  const catStyleId = hasCatStyle && CAT_STYLES.has(String(raw.catStyleId))
+    ? String(raw.catStyleId)
+    : previous?.catStyleId || 'black';
+  const catComments = incomingComments.length
+    ? incomingComments
+    : previous?.catComments || [];
   return {
     id,
     name: limitText(raw.name, 40),
     email: limitText(raw.email, 120),
     lastSeen: seenAt,
     updatedAt: seenAt,
-    catName: hasCatName && limitText(raw.catName, 24)
-      ? limitText(raw.catName, 24)
-      : previous?.catName || 'Gatito',
-    catStyleId: hasCatStyle && CAT_STYLES.has(String(raw.catStyleId))
-      ? String(raw.catStyleId)
-      : previous?.catStyleId || 'black',
-    catComments: incomingComments.length
-      ? incomingComments
-      : previous?.catComments || [],
+    catName: preserveCat && previous ? previous.catName : catName,
+    catStyleId: preserveCat && previous ? previous.catStyleId : catStyleId,
+    catComments: preserveComments ? previous?.catComments || [] : catComments,
   };
 }
 
@@ -112,7 +117,7 @@ function normalizeTask(raw, code) {
 
 function normalizeMessage(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const memberId = limitText(raw.memberId, 80);
+  const memberId = limitText(raw.memberId || raw.actorId, 80);
   const text = limitText(raw.text, 500);
   if (!memberId || !text) return null;
   const id =
@@ -124,12 +129,13 @@ function normalizeMessage(raw) {
     memberName: limitText(raw.memberName || 'Estudiante', 40) || 'Estudiante',
     text,
     createdAt: normalizeDate(raw.createdAt),
+    isCat: raw.isCat === true,
   };
 }
 
 function normalizeComment(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const memberId = limitText(raw.memberId, 80);
+  const memberId = limitText(raw.memberId || raw.actorId, 80);
   const text = limitText(raw.text, 300);
   if (!memberId || !text) return null;
   const id =
@@ -182,7 +188,7 @@ function loadDatabase() {
         groups[code] = normalizeGroup(code, rawGroup);
       }
     }
-    return { version: 3, groups };
+    return { version: 4, groups };
   } catch {
     return emptyDatabase();
   }
@@ -207,23 +213,26 @@ function persistNow() {
   }
 }
 
-function groupFor(code) {
-  if (!database.groups[code]) {
-    const timestamp = nowIso();
-    database.groups[code] = {
-      code,
-      createdAt: timestamp,
-      updatedAt: timestamp,
-      revision: 0,
-      tasks: {},
-      members: {},
-      messages: [],
-    };
-  }
-  if (!Array.isArray(database.groups[code].messages)) {
-    database.groups[code].messages = [];
-  }
-  return database.groups[code];
+function findGroup(code) {
+  const group = database.groups[code];
+  if (!group) return null;
+  if (!Array.isArray(group.messages)) group.messages = [];
+  return group;
+}
+
+function createGroup(code) {
+  const timestamp = nowIso();
+  const group = {
+    code,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    revision: 0,
+    tasks: {},
+    members: {},
+    messages: [],
+  };
+  database.groups[code] = group;
+  return group;
 }
 
 function pruneMembers(group) {
@@ -239,12 +248,7 @@ function pruneMembers(group) {
   return changed;
 }
 
-function touchMember(group, rawMember) {
-  const previous = group.members[String(rawMember?.id || '').trim()];
-  const member = normalizeMember(rawMember, previous);
-  if (!member) return { member: null, changed: false };
-  member.lastSeen = nowIso();
-  member.updatedAt = member.lastSeen;
+function storeMember(group, member) {
   const stored = group.members[member.id];
   const changed =
     !stored ||
@@ -256,9 +260,63 @@ function touchMember(group, rawMember) {
       JSON.stringify(member.catComments || []);
   group.members[member.id] = member;
   if (changed) {
-    group.updatedAt = member.lastSeen;
+    group.updatedAt = member.updatedAt || nowIso();
     group.revision += 1;
   }
+  return changed;
+}
+
+function touchMember(group, rawMember, options = {}) {
+  const previous = group.members[String(rawMember?.id || '').trim()];
+  const member = normalizeMember(rawMember, previous, {
+    preserveCat: true,
+    preserveComments: true,
+    ...options,
+  });
+  if (!member) return { member: null, changed: false };
+  member.lastSeen = nowIso();
+  member.updatedAt = member.lastSeen;
+  return { member, changed: storeMember(group, member) };
+}
+
+function applyMemberPatch(group, rawMember, actorId) {
+  if (!rawMember || typeof rawMember !== 'object') {
+    return { status: 400, error: 'El miembro necesita id.' };
+  }
+  const targetId = String(
+    rawMember.id || rawMember.memberId || actorId || '',
+  ).trim();
+  if (actorId && targetId && actorId !== targetId) {
+    return {
+      status: 403,
+      error: 'El memberId no coincide con el miembro destino.',
+    };
+  }
+  if (!targetId) return { status: 400, error: 'El miembro necesita id.' };
+  const previous = group.members[targetId];
+  const base = previous || normalizeMember({ ...rawMember, id: targetId });
+  if (!base) return { status: 400, error: 'El miembro necesita id.' };
+  const has = (key) => Object.prototype.hasOwnProperty.call(rawMember, key);
+  const catName = has('catName')
+    ? limitText(rawMember.catName, 24) || base.catName
+    : base.catName;
+  const catStyleId =
+    has('catStyleId') && CAT_STYLES.has(String(rawMember.catStyleId))
+      ? String(rawMember.catStyleId)
+      : base.catStyleId;
+  const timestamp = nowIso();
+  const member = {
+    ...base,
+    id: targetId,
+    name: has('name') ? limitText(rawMember.name, 40) : base.name,
+    email: has('email') ? limitText(rawMember.email, 120) : base.email,
+    catName,
+    catStyleId,
+    catComments: previous?.catComments || [],
+    lastSeen: timestamp,
+    updatedAt: timestamp,
+  };
+  const changed = storeMember(group, member);
   return { member, changed };
 }
 
@@ -325,7 +383,7 @@ function openEventStream(req, res, group) {
     Connection: 'keep-alive',
     'X-Accel-Buffering': 'no',
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Actor-Id',
   });
   res.write('retry: 2000\n\n');
   res.write(`event: revision\ndata: ${eventPayload(group)}\n\n`);
@@ -352,7 +410,7 @@ function send(res, status, payload) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Actor-Id',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Cache-Control': 'no-store',
   });
@@ -420,31 +478,30 @@ async function handleCreateGroup(req, res) {
     return;
   }
   const code = generateCode();
-  const group = groupFor(code);
-  const touched = touchMember(group, member);
+  const group = createGroup(code);
+  member.lastSeen = nowIso();
+  member.updatedAt = member.lastSeen;
+  const changed = storeMember(group, member);
   persistNow();
-  if (touched.changed) broadcastRevision(group);
+  if (changed) broadcastRevision(group);
   send(res, 201, snapshotFor(group));
 }
 
-async function handleSync(req, res, code) {
+async function handleSync(req, res, group) {
   const body = await readJson(req);
   if (!String(body.member?.id || '').trim()) {
     send(res, 400, { error: 'El miembro necesita id.' });
     return;
   }
-  const group = groupFor(code);
-  const pruned = pruneMembers(group);
-  if (pruned) group.revision += 1;
   const touched = touchMember(group, body.member);
-  if (pruned || touched.changed) {
+  if (touched.changed) {
     persistNow();
     broadcastRevision(group);
   }
   send(res, 200, snapshotFor(group));
 }
 
-async function handleTaskUpsert(req, res, code) {
+async function handleTaskUpsert(req, res, group, code) {
   const body = await readJson(req);
   const task = normalizeTask(body, code);
   if (!task) {
@@ -453,7 +510,6 @@ async function handleTaskUpsert(req, res, code) {
     });
     return;
   }
-  const group = groupFor(code);
   task.updatedAt = nowIso();
   group.tasks[task.id] = task;
   group.updatedAt = task.updatedAt;
@@ -463,8 +519,7 @@ async function handleTaskUpsert(req, res, code) {
   send(res, 200, task);
 }
 
-function handleTaskDelete(res, code, taskId) {
-  const group = groupFor(code);
+function handleTaskDelete(res, group, taskId) {
   if (!group.tasks[taskId]) {
     send(res, 404, { error: 'La tarea no existe en este grupo.' });
     return;
@@ -477,8 +532,18 @@ function handleTaskDelete(res, code, taskId) {
   send(res, 200, { ok: true, revision: group.revision });
 }
 
-function handleMemberDelete(res, code, memberId) {
-  const group = groupFor(code);
+async function handleMemberDelete(req, res, group, memberId, url) {
+  const body = await readJson(req);
+  const actorId = String(
+    url.searchParams.get('actorId') ||
+      body.actorId ||
+      req.headers['x-actor-id'] ||
+      '',
+  ).trim();
+  if (actorId && actorId !== memberId) {
+    send(res, 403, { error: 'El actorId no coincide con el miembro que se elimina.' });
+    return;
+  }
   if (!group.members[memberId]) {
     send(res, 200, { ok: true });
     return;
@@ -491,14 +556,27 @@ function handleMemberDelete(res, code, memberId) {
   send(res, 200, { ok: true, revision: group.revision });
 }
 
-async function handleMessagePost(req, res, code) {
+async function handleMessagePost(req, res, group, actorId) {
   const body = await readJson(req);
-  const message = normalizeMessage(body.message || body);
+  const raw = body.message && typeof body.message === 'object' ? body.message : body;
+  const memberId = String(body.actorId || raw.actorId || actorId || '').trim();
+  if (!memberId) {
+    send(res, 400, { error: 'Falta el actorId del remitente.' });
+    return;
+  }
+  if (String(raw.memberId || '').trim() && raw.memberId !== memberId) {
+    send(res, 403, { error: 'No puedes enviar un mensaje como otro miembro.' });
+    return;
+  }
+  const message = normalizeMessage({ ...raw, memberId });
   if (!message) {
     send(res, 400, { error: 'El mensaje necesita texto y remitente.' });
     return;
   }
-  const group = groupFor(code);
+  if (!group.members[message.memberId]) {
+    send(res, 403, { error: 'El remitente no pertenece al grupo.' });
+    return;
+  }
   group.messages = [...(group.messages || []), message].slice(-200);
   group.updatedAt = message.createdAt;
   group.revision += 1;
@@ -507,17 +585,45 @@ async function handleMessagePost(req, res, code) {
   send(res, 200, message);
 }
 
-async function handleCatCommentPost(req, res, code, ownerId) {
-  const group = groupFor(code);
+async function handleCatCommentPost(req, res, group, ownerId, actorId) {
   const owner = group.members[ownerId];
   if (!owner) {
-    send(res, 404, { error: 'El miembro ya no está en el grupo.' });
+    send(res, 404, {
+      error:
+        'El gato de ese miembro ya no está disponible. Sincroniza el grupo e inténtalo de nuevo.',
+    });
     return;
   }
   const body = await readJson(req);
-  const comment = normalizeComment(body.comment || body);
+  const raw = body.comment && typeof body.comment === 'object' ? body.comment : body;
+  const memberId = String(body.actorId || raw.actorId || actorId || '').trim();
+  if (!memberId) {
+    send(res, 400, { error: 'Falta el actorId del autor.' });
+    return;
+  }
+  if (String(raw.memberId || '').trim() && raw.memberId !== memberId) {
+    send(res, 403, { error: 'El autor del comentario no pertenece al grupo.' });
+    return;
+  }
+  const comment = normalizeComment({ ...raw, memberId });
   if (!comment) {
     send(res, 400, { error: 'El comentario necesita texto y autor.' });
+    return;
+  }
+  if (!group.members[comment.memberId]) {
+    send(res, 403, { error: 'El autor del comentario no pertenece al grupo.' });
+    return;
+  }
+  const explicitActor = String(
+    raw.actorId || body.actorId || req.headers['x-actor-id'] || '',
+  ).trim();
+  if (explicitActor && explicitActor !== comment.memberId) {
+    send(res, 403, {
+      error:
+        comment.memberId === ownerId
+          ? 'No puedes suplantar al dueño del gato.'
+          : 'El autor del comentario no pertenece al grupo.',
+    });
     return;
   }
   owner.catComments = [...(owner.catComments || []), comment].slice(-50);
@@ -532,7 +638,7 @@ async function routeRequest(req, res) {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Actor-Id',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     });
     res.end();
@@ -544,7 +650,7 @@ async function routeRequest(req, res) {
     send(res, 200, {
       ok: true,
       service: 'aplideber-group-sync',
-      version: 3,
+      version: 4,
       serverTime: nowIso(),
       memberTtlSeconds: Math.round(MEMBER_TTL_MS / 1000),
     });
@@ -577,88 +683,97 @@ async function routeRequest(req, res) {
     return;
   }
 
+  const group = findGroup(code);
+  if (!group) {
+    send(res, 404, {
+      error: 'El código de grupo no existe o ya no está disponible.',
+    });
+    return;
+  }
+  const pruned = pruneMembers(group);
+  if (pruned) {
+    group.revision += 1;
+    group.updatedAt = nowIso();
+    persistNow();
+    broadcastRevision(group);
+  }
+  const headerActorId = String(
+    req.headers['x-actor-id'] || '',
+  ).trim();
+
   if (req.method === 'POST' && collection === 'sync') {
-    await handleSync(req, res, code);
+    await handleSync(req, res, group);
     return;
   }
 
   if (req.method === 'GET' && collection === 'events') {
-    openEventStream(req, res, groupFor(code));
+    openEventStream(req, res, group);
     return;
   }
 
   if (req.method === 'GET' && collection === 'snapshot') {
-    const group = groupFor(code);
-    const pruned = pruneMembers(group);
-    if (pruned) {
-      group.revision += 1;
-      persistNow();
-      broadcastRevision(group);
-    }
     send(res, 200, snapshotFor(group));
     return;
   }
 
   if (collection === 'tasks') {
     if (req.method === 'GET' && !itemId) {
-      const group = groupFor(code);
       send(res, 200, sortedTasks(group));
       return;
     }
     if (req.method === 'POST' && !itemId) {
-      await handleTaskUpsert(req, res, code);
+      await handleTaskUpsert(req, res, group, code);
       return;
     }
     if (req.method === 'DELETE' && itemId) {
-      handleTaskDelete(res, code, itemId);
+      handleTaskDelete(res, group, itemId);
       return;
     }
   }
 
   if (collection === 'members') {
     if (req.method === 'GET' && !itemId) {
-      const group = groupFor(code);
-      const pruned = pruneMembers(group);
-      if (pruned) {
-        group.revision += 1;
-        persistNow();
-        broadcastRevision(group);
-      }
       send(res, 200, sortedMembers(group));
       return;
     }
     if (req.method === 'POST' && !itemId) {
       const body = await readJson(req);
-      const group = groupFor(code);
-      const touched = touchMember(group, body.member || body);
-      if (!touched.member) {
-        send(res, 400, { error: 'El miembro necesita id.' });
+      const rawMember = body.member || body;
+      const claimedActorId = String(
+        body.actorId || rawMember?.actorId || headerActorId || '',
+      ).trim();
+      const result = applyMemberPatch(group, rawMember, claimedActorId);
+      if (result.error) {
+        send(res, result.status, { error: result.error });
         return;
       }
-      if (touched.changed) persistNow();
-      send(res, 200, touched.member);
+      if (result.changed) {
+        persistNow();
+        broadcastRevision(group);
+      }
+      send(res, 200, result.member);
       return;
     }
     if (req.method === 'DELETE' && itemId) {
-      handleMemberDelete(res, code, itemId);
+      await handleMemberDelete(req, res, group, itemId, url);
       return;
     }
   }
 
   if (collection === 'messages') {
     if (req.method === 'GET' && !itemId) {
-      send(res, 200, sortedMessages(groupFor(code)));
+      send(res, 200, sortedMessages(group));
       return;
     }
     if (req.method === 'POST' && !itemId) {
-      await handleMessagePost(req, res, code);
+      await handleMessagePost(req, res, group, headerActorId);
       return;
     }
   }
 
   if (collection === 'cats' && subcollection === 'comments') {
     if (req.method === 'POST' && itemId) {
-      await handleCatCommentPost(req, res, code, itemId);
+      await handleCatCommentPost(req, res, group, itemId, headerActorId);
       return;
     }
   }

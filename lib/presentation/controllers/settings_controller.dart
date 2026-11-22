@@ -1,12 +1,13 @@
 import 'package:flutter/foundation.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/utils/frame_safe_notifier.dart';
 import '../../data/models/app_settings.dart';
 import '../../data/models/app_user.dart';
 import '../../data/models/cat_style.dart';
 import '../../services/storage_service.dart';
 
-class SettingsController extends ChangeNotifier {
+class SettingsController extends ChangeNotifier with FrameSafeNotifier {
   SettingsController();
 
   StorageService? _storage;
@@ -26,7 +27,7 @@ class SettingsController extends ChangeNotifier {
       debugPrint('No se pudo cargar la configuración: $error');
     } finally {
       _isLoading = false;
-      notifyListeners();
+      _notifySafe();
     }
   }
 
@@ -39,13 +40,13 @@ class SettingsController extends ChangeNotifier {
       _settings = const AppSettings();
       debugPrint('No se pudo recargar la configuración: $error');
     } finally {
-      notifyListeners();
+      _notifySafe();
     }
   }
 
   Future<void> update(AppSettings settings) async {
     _settings = settings.sanitized();
-    notifyListeners();
+    _notifySafe();
     try {
       await _storage?.saveSettings(_settings);
     } catch (error) {
@@ -124,4 +125,6 @@ class SettingsController extends ChangeNotifier {
   static Map<String, String> get alarmSounds => AppSettings.alarmSounds;
 
   static List<String> get widgetSizes => AppSettings.widgetSizes;
+
+  void _notifySafe() => notifyListeners();
 }

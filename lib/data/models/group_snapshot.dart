@@ -9,7 +9,7 @@ class GroupSnapshot {
     required this.members,
     required this.tasks,
     required this.syncedAt,
-    this.memberTtlSeconds = 45,
+    this.memberTtlSeconds = 180,
     this.messages = const <GroupChatMessage>[],
   });
 
@@ -67,7 +67,7 @@ class GroupSnapshot {
       syncedAt:
           DateTime.tryParse(json['serverTime'] as String? ?? '') ??
           DateTime.now(),
-      memberTtlSeconds: (json['memberTtlSeconds'] as num?)?.toInt() ?? 45,
+      memberTtlSeconds: (json['memberTtlSeconds'] as num?)?.toInt() ?? 180,
       messages: rawMessages
           .whereType<Map<dynamic, dynamic>>()
           .map(

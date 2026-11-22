@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/utils/app_date_utils.dart';
+import '../../core/utils/frame_safe_notifier.dart';
 import '../../data/models/academic_task.dart';
 import '../../data/models/app_settings.dart';
 import '../../data/models/app_user.dart';
@@ -19,7 +20,7 @@ import '../../services/home_widget_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/storage_service.dart';
 
-class ActivityController extends ChangeNotifier {
+class ActivityController extends ChangeNotifier with FrameSafeNotifier {
   ActivityController({
     NotificationService? notificationService,
     HomeWidgetService? homeWidgetService,
@@ -51,8 +52,10 @@ class ActivityController extends ChangeNotifier {
   bool _disposed = false;
   int _groupSessionGeneration = 0;
   int _groupRevision = 0;
-  int _groupMemberTtlSeconds = 45;
+  int _groupMemberTtlSeconds = 180;
+  bool _hasGroupSnapshot = false;
   String? _groupSyncError;
+  GroupSyncFailure? _lastGroupSyncFailure;
   DateTime? _lastGroupSyncAt;
   final Set<String> _pendingGroupTaskIds = <String>{};
   final Set<String> _pendingGroupDeleteIds = <String>{};
@@ -114,7 +117,14 @@ class ActivityController extends ChangeNotifier {
 
   bool get groupSyncHasApiKey => _groupSync.hasApiKey;
 
+  bool get groupSyncUsesEnvironment => _groupSync.usesEnvironmentBaseUrl;
+
   String? get groupSyncError => _groupSyncError;
+
+  GroupSyncFailure? get groupSyncFailure =>
+      _groupSyncError == null ? null : _lastGroupSyncFailure;
+
+  bool get hasGroupSnapshot => _hasGroupSnapshot;
 
   DateTime? get lastGroupSyncAt => _lastGroupSyncAt;
 
@@ -192,12 +202,14 @@ class ActivityController extends ChangeNotifier {
 
     if (accountChanged || groupChanged) {
       _groupSessionGeneration++;
-      _groupRevision = 0;
-      _groupMemberTtlSeconds = 45;
-      _groupSyncError = null;
-      _lastGroupSyncAt = null;
-      _pendingGroupTaskIds.clear();
-      _pendingGroupDeleteIds.clear();
+    _groupRevision = 0;
+    _groupMemberTtlSeconds = 180;
+    _hasGroupSnapshot = false;
+    _groupSyncError = null;
+    _lastGroupSyncFailure = null;
+    _lastGroupSyncAt = null;
+    _pendingGroupDeleteIds.clear();
+
       _groupMessages = <GroupChatMessage>[];
       _myCatComments = <GroupCatComment>[];
     }
@@ -240,8 +252,8 @@ class ActivityController extends ChangeNotifier {
   }
 
   Duration get _groupPollInterval {
-    final int raw = _groupMemberTtlSeconds ~/ 3;
-    final int seconds = raw < 2 ? 2 : (raw > 4 ? 4 : raw);
+    final int raw = _groupMemberTtlSeconds ~/ 6;
+    final int seconds = raw < 15 ? 15 : (raw > 30 ? 30 : raw);
     return Duration(seconds: seconds);
   }
 
@@ -285,7 +297,12 @@ class ActivityController extends ChangeNotifier {
             refreshGroup();
           },
           onError: (Object error) {
-            debugPrint('Evento de grupo ignorado: $error');
+            debugPrint('Evento de grupo interrumpido: $error');
+            if (error is GroupSyncException &&
+                (error.reason == GroupSyncFailure.groupMissing ||
+                    error.reason == GroupSyncFailure.unauthorized)) {
+              unawaited(refreshGroup());
+            }
           },
         );
       }
@@ -305,11 +322,14 @@ class ActivityController extends ChangeNotifier {
           _groupMemberProfiles.isNotEmpty ||
           _groupMessages.isNotEmpty ||
           _myCatComments.isNotEmpty ||
-          _groupSyncError != null;
+          _groupSyncError != null ||
+          _hasGroupSnapshot;
       _groupMemberProfiles = <GroupMember>[];
       _groupRevision = 0;
-      _groupMemberTtlSeconds = 45;
+      _groupMemberTtlSeconds = 180;
+      _hasGroupSnapshot = false;
       _groupSyncError = null;
+      _lastGroupSyncFailure = null;
       _lastGroupSyncAt = null;
       _pendingGroupTaskIds.clear();
       _pendingGroupDeleteIds.clear();
@@ -347,6 +367,9 @@ class ActivityController extends ChangeNotifier {
       if (_disposed || generation != _groupSessionGeneration) return;
       _lastGroupSyncAt = DateTime.now();
       _groupSyncError = _friendlyGroupError(error);
+      _lastGroupSyncFailure = error is GroupSyncException
+          ? error.reason
+          : GroupSyncFailure.network;
       debugPrint('No se pudo sincronizar el grupo: $error');
       debugPrint('$stackTrace');
       if (previousError != _groupSyncError) _notifySafe();
@@ -401,47 +424,43 @@ class ActivityController extends ChangeNotifier {
 
     final int ttl = snapshot.memberTtlSeconds > 0
         ? snapshot.memberTtlSeconds
-        : 45;
+        : 180;
     final bool ttlChanged = ttl != _groupMemberTtlSeconds;
     _groupMemberTtlSeconds = ttl;
     _groupRevision = snapshot.revision;
+    _hasGroupSnapshot = true;
     _lastGroupSyncAt = DateTime.now();
     final String previousMessageSignature = _messageSignature(_groupMessages);
-    _groupMessages = List<GroupChatMessage>.from(snapshot.messages);
+    _groupMessages = List<GroupChatMessage>.from(snapshot.messages)
+      ..sort(
+        (GroupChatMessage a, GroupChatMessage b) =>
+            a.createdAt.compareTo(b.createdAt),
+      );
 
     final GroupMember me = _currentGroupMember(user);
     final String meKey = _memberKey(me.id);
-    final String meName = me.displayName.toLowerCase();
     GroupMember? serverMe;
     final Map<String, GroupMember> memberMap = <String, GroupMember>{};
     for (final GroupMember member in snapshot.members) {
       final String key = _memberKey(member.id);
       if (key.isEmpty) continue;
-      final bool isMe =
-          key == meKey ||
-          (member.displayName.isNotEmpty &&
-              member.displayName.toLowerCase() == meName);
-      if (isMe) {
-        serverMe ??= member;
+      if (key == meKey) {
+        serverMe = member;
         continue;
       }
       memberMap.putIfAbsent(key, () => member);
     }
-    if (serverMe != null && _myCatComments.isEmpty) {
+    if (serverMe != null) {
       _myCatComments = List<GroupCatComment>.from(serverMe.catComments);
     }
-    memberMap[meKey] = GroupMember(
-      id: me.id,
-      name: me.name,
-      email: me.email.isEmpty ? serverMe?.email ?? '' : me.email,
-      updatedAt: serverMe?.updatedAt ?? me.updatedAt,
-      lastSeen: serverMe?.lastSeen ?? me.lastSeen,
-      catName: serverMe?.catName ?? me.catName,
-      catStyleId: serverMe?.catStyleId ?? me.catStyleId,
-      catComments: _myCatComments.isEmpty
-          ? serverMe?.catComments ?? me.catComments
-          : _myCatComments,
-    );
+    memberMap[meKey] = serverMe == null
+        ? me.copyWith(catComments: _myCatComments)
+        : serverMe.copyWith(
+            id: me.id,
+            name: me.name,
+            email: me.email.isEmpty ? serverMe.email : me.email,
+            catComments: _myCatComments,
+          );
     _groupMemberProfiles = memberMap.values.toList()
       ..sort(
         (GroupMember a, GroupMember b) => a.displayName
@@ -469,9 +488,11 @@ class ActivityController extends ChangeNotifier {
 
     if (_pendingGroupTaskIds.isEmpty && _pendingGroupDeleteIds.isEmpty) {
       _groupSyncError = null;
+      _lastGroupSyncFailure = null;
     } else {
       _groupSyncError ??=
           'Hay cambios grupales pendientes. Se reintentarán automáticamente.';
+      _lastGroupSyncFailure ??= GroupSyncFailure.network;
     }
 
     final bool tasksChanged =
@@ -560,6 +581,12 @@ class ActivityController extends ChangeNotifier {
     );
   }
 
+  Future<void> testGroupServer({
+    required String baseUrl,
+    String apiKey = '',
+  }) =>
+      _groupSync.testConnection(baseUrl: baseUrl, apiKey: apiKey);
+
   Future<void> configureGroupSync({
     required String baseUrl,
     String apiKey = '',
@@ -570,10 +597,13 @@ class ActivityController extends ChangeNotifier {
     await _groupSync.configure(baseUrl: baseUrl, apiKey: apiKey);
     final bool urlChanged = previousBaseUrl != _groupSync.baseUrl;
     _groupSessionGeneration++;
-    _groupRevision = 0;
-    _groupMemberTtlSeconds = 45;
-    _groupSyncError = null;
-    _lastGroupSyncAt = null;
+      _groupRevision = 0;
+      _groupMemberTtlSeconds = 180;
+      _hasGroupSnapshot = false;
+      _groupSyncError = null;
+      _lastGroupSyncFailure = null;
+      _lastGroupSyncAt = null;
+
     _pendingGroupDeleteIds.clear();
     _pendingGroupTaskIds.clear();
     _groupMessages = <GroupChatMessage>[];
@@ -602,7 +632,8 @@ class ActivityController extends ChangeNotifier {
     final AppUser? user = _currentUser;
     final String? code = user?.groupCode;
     _groupSessionGeneration++;
-    _groupMemberTtlSeconds = 45;
+    _groupMemberTtlSeconds = 180;
+    _hasGroupSnapshot = false;
     _groupPollTimer?.cancel();
     _groupPollTimer = null;
     _groupEventsSubscription?.cancel();
@@ -619,24 +650,31 @@ class ActivityController extends ChangeNotifier {
     _myCatComments = <GroupCatComment>[];
     _groupRevision = 0;
     _groupSyncError = null;
+    _lastGroupSyncFailure = null;
     _lastGroupSyncAt = null;
     _pendingGroupTaskIds.clear();
     _pendingGroupDeleteIds.clear();
     _notifySafe();
   }
 
-  Future<void> sendGroupMessage(String text) async {
+  Future<void> sendGroupMessage(
+    String text, {
+    bool isCat = false,
+    GroupMember? speaker,
+  }) async {
     final AppUser? user = _currentUser;
     final String? code = user?.groupCode;
     if (user == null || code == null || code.isEmpty) return;
     final String clean = text.trim();
     if (clean.isEmpty) return;
     try {
+      final GroupMember sender = speaker ?? _currentGroupMember(user);
       final GroupChatMessage message = await _groupSync.sendMessage(
         code,
-        _currentGroupMember(user),
+        sender,
         clean,
         id: newId(),
+        isCat: isCat,
       );
       if (_disposed) return;
       if (!_groupMessages.any(
@@ -653,6 +691,9 @@ class ActivityController extends ChangeNotifier {
     } catch (error, stackTrace) {
       if (_disposed) return;
       _groupSyncError = _friendlyGroupError(error);
+      _lastGroupSyncFailure = error is GroupSyncException
+          ? error.reason
+          : GroupSyncFailure.network;
       debugPrint('No se pudo enviar el mensaje del grupo: $error');
       debugPrint('$stackTrace');
       _notifySafe();
@@ -679,13 +720,19 @@ class ActivityController extends ChangeNotifier {
         _currentGroupMember(user),
       );
       if (_disposed) return;
-      _myCatComments = List<GroupCatComment>.from(stored.catComments);
-      _upsertMemberProfile(stored);
+      _myCatComments = stored.catComments.isNotEmpty
+          ? List<GroupCatComment>.from(stored.catComments)
+          : List<GroupCatComment>.from(_myCatComments);
+      _upsertMemberProfile(stored.copyWith(catComments: _myCatComments));
       _groupSyncError = null;
+      _lastGroupSyncFailure = null;
       _notifySafe();
     } catch (error, stackTrace) {
       if (_disposed) return;
       _groupSyncError = _friendlyGroupError(error);
+      _lastGroupSyncFailure = error is GroupSyncException
+          ? error.reason
+          : GroupSyncFailure.network;
       debugPrint('No se pudo actualizar el gato del grupo: $error');
       debugPrint('$stackTrace');
       _notifySafe();
@@ -707,29 +754,54 @@ class ActivityController extends ChangeNotifier {
         id: newId(),
       );
       if (_disposed) return;
-      if (comment.memberId.trim().toLowerCase() ==
-          user.id.trim().toLowerCase()) {
-        _myCatComments = <GroupCatComment>[..._myCatComments, comment];
-      }
-      final int index = _groupMemberProfiles.indexWhere(
+      final int ownerIndex = _groupMemberProfiles.indexWhere(
         (GroupMember member) =>
-            _memberKey(member.id) == _memberKey(comment.memberId),
+            _memberKey(member.id) == _memberKey(ownerMemberId),
       );
-      if (index >= 0) {
-        final GroupMember owner = _groupMemberProfiles[index];
-        _groupMemberProfiles[index] = owner.copyWith(
-          catComments: <GroupCatComment>[...owner.catComments, comment],
+      final GroupMember? owner = ownerIndex >= 0
+          ? _groupMemberProfiles[ownerIndex]
+          : null;
+      if (owner != null) {
+        final List<GroupCatComment> comments = _appendComment(
+          owner.catComments,
+          comment,
         );
+        _groupMemberProfiles[ownerIndex] = owner.copyWith(
+          catComments: comments,
+        );
+        if (_memberKey(owner.id) == _memberKey(user.id)) {
+          _myCatComments = comments;
+        }
       }
       _groupSyncError = null;
+      _lastGroupSyncFailure = null;
       _notifySafe();
     } catch (error, stackTrace) {
       if (_disposed) return;
       _groupSyncError = _friendlyGroupError(error);
+      _lastGroupSyncFailure = error is GroupSyncException
+          ? error.reason
+          : GroupSyncFailure.network;
       debugPrint('No se pudo publicar el comentario del gato: $error');
       debugPrint('$stackTrace');
       _notifySafe();
     }
+  }
+
+  List<GroupCatComment> _appendComment(
+    List<GroupCatComment> current,
+    GroupCatComment comment,
+  ) {
+    if (current.any(
+      (GroupCatComment item) => item.id.trim() == comment.id.trim(),
+    )) {
+      return List<GroupCatComment>.from(current);
+    }
+    return <GroupCatComment>[...current, comment]
+      ..sort(
+        (GroupCatComment a, GroupCatComment b) =>
+            a.createdAt.compareTo(b.createdAt),
+      );
   }
 
   void _upsertMemberProfile(GroupMember member) {
@@ -878,7 +950,8 @@ class ActivityController extends ChangeNotifier {
     final List<String> parts = messages
         .map(
           (GroupChatMessage message) =>
-              '${message.id}|${message.text}|${message.createdAt.toIso8601String()}',
+              '${message.id}|${message.memberId}|${message.text}|'
+              '${message.isCat}|${message.createdAt.toIso8601String()}',
         )
         .toList()
       ..sort();

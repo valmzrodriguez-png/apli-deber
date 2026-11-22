@@ -12,11 +12,27 @@ import '../data/models/group_chat_message.dart';
 import '../data/models/group_member.dart';
 import '../data/models/group_snapshot.dart';
 
+enum GroupSyncFailure {
+  unknown,
+  groupMissing,
+  memberMissing,
+  taskMissing,
+  unauthorized,
+  network,
+  server,
+  validation,
+}
+
 class GroupSyncException implements Exception {
-  const GroupSyncException(this.message, {this.statusCode});
+  const GroupSyncException(
+    this.message, {
+    this.statusCode,
+    this.reason = GroupSyncFailure.unknown,
+  });
 
   final String message;
   final int? statusCode;
+  final GroupSyncFailure reason;
 
   @override
   String toString() => message;
@@ -39,6 +55,11 @@ class GroupSyncService {
   static const String _environmentApiKey = String.fromEnvironment(
     'APLIDEBER_API_KEY',
   );
+
+  static String get environmentBaseUrl => _environmentBaseUrl;
+
+  bool get usesEnvironmentBaseUrl =>
+      _baseUrl.isNotEmpty && _baseUrl == _cleanBaseUrl(_environmentBaseUrl);
   static const String _baseUrlPreference = 'aplideber_group_api_url_v1';
   static const String _apiKeyPreference = 'aplideber_group_api_key_v1';
   static const String _localTasksPrefix = 'aplideber_group_tasks_v1_';
@@ -64,26 +85,63 @@ class GroupSyncService {
     _initialized = true;
     final SharedPreferences preferences = await SharedPreferences.getInstance();
     if (preferences.containsKey(_baseUrlPreference)) {
-      _baseUrl = _cleanBaseUrl(preferences.getString(_baseUrlPreference) ?? '');
+      final String storedUrl = _cleanBaseUrl(
+        preferences.getString(_baseUrlPreference) ?? '',
+      );
+      _baseUrl = storedUrl.isEmpty ? _cleanBaseUrl(_environmentBaseUrl) : storedUrl;
     }
     if (preferences.containsKey(_apiKeyPreference)) {
-      _apiKey = (preferences.getString(_apiKeyPreference) ?? '').trim();
+      final String storedKey = (preferences.getString(_apiKeyPreference) ?? '')
+          .trim();
+      _apiKey = storedKey.isEmpty ? _environmentApiKey.trim() : storedKey;
     }
   }
 
   Future<void> configure({required String baseUrl, String apiKey = ''}) async {
     final String normalizedUrl = _cleanBaseUrl(baseUrl);
+    final String normalizedKey = apiKey.trim();
     if (normalizedUrl.isNotEmpty && !isValidBaseUrl(normalizedUrl)) {
       throw const GroupSyncException(
         'Escribe una URL válida, por ejemplo https://tu-servidor.com',
+        reason: GroupSyncFailure.validation,
       );
     }
-    _baseUrl = normalizedUrl;
-    _apiKey = apiKey.trim();
     _initialized = true;
     final SharedPreferences preferences = await SharedPreferences.getInstance();
-    await preferences.setString(_baseUrlPreference, _baseUrl);
-    await preferences.setString(_apiKeyPreference, _apiKey);
+    if (normalizedUrl.isEmpty) {
+      await preferences.remove(_baseUrlPreference);
+      _baseUrl = _cleanBaseUrl(_environmentBaseUrl);
+    } else {
+      await preferences.setString(_baseUrlPreference, normalizedUrl);
+      _baseUrl = normalizedUrl;
+    }
+    if (normalizedKey.isEmpty) {
+      await preferences.remove(_apiKeyPreference);
+      _apiKey = _environmentApiKey.trim();
+    } else {
+      await preferences.setString(_apiKeyPreference, normalizedKey);
+      _apiKey = normalizedKey;
+    }
+  }
+
+  Future<void> testConnection({String? baseUrl, String? apiKey}) async {
+    final String candidateUrl = _cleanBaseUrl(baseUrl ?? _baseUrl);
+    if (candidateUrl.isEmpty || !isValidBaseUrl(candidateUrl)) {
+      throw const GroupSyncException(
+        'Escribe una URL válida, por ejemplo https://tu-servidor.com',
+        reason: GroupSyncFailure.validation,
+      );
+    }
+    final String previousUrl = _baseUrl;
+    final String previousKey = _apiKey;
+    _baseUrl = candidateUrl;
+    _apiKey = (apiKey ?? _apiKey).trim();
+    try {
+      await _send('GET', '/health');
+    } finally {
+      _baseUrl = previousUrl;
+      _apiKey = previousKey;
+    }
   }
 
   static bool isValidBaseUrl(String value) {
@@ -134,6 +192,12 @@ class GroupSyncService {
   static String _limit(String value, int max) =>
       value.length > max ? value.substring(0, max) : value;
 
+  Map<String, dynamic> _memberPayload(GroupMember member) {
+    final Map<String, dynamic> payload = _freshMember(member).toJson()
+      ..remove('catComments');
+    return payload;
+  }
+
   Future<GroupSnapshot> syncGroup(String groupCode, GroupMember member) async {
     final String code = _requireCode(groupCode);
     final GroupMember payload = _freshMember(member);
@@ -142,7 +206,7 @@ class GroupSyncService {
     final Map<String, dynamic> json = await _send(
       'POST',
       '/groups/$code/sync',
-      body: <String, dynamic>{'member': payload.toJson()},
+      body: <String, dynamic>{'member': _memberPayload(member)},
     );
     return GroupSnapshot.fromJson(json, fallbackCode: code);
   }
@@ -156,7 +220,7 @@ class GroupSyncService {
     final Map<String, dynamic> json = await _send(
       'POST',
       '/groups',
-      body: <String, dynamic>{'member': _freshMember(member).toJson()},
+      body: <String, dynamic>{'member': _memberPayload(member)},
     );
     final GroupSnapshot snapshot = GroupSnapshot.fromJson(
       json,
@@ -180,6 +244,7 @@ class GroupSyncService {
         members: await _localMembers(code),
         tasks: await _localTasks(code),
         syncedAt: DateTime.now(),
+        memberTtlSeconds: 180,
         messages: await _localMessages(code),
       );
     }
@@ -208,6 +273,7 @@ class GroupSyncService {
           throw const GroupSyncException(
             'El servidor rechazó la API key del grupo.',
             statusCode: 401,
+            reason: GroupSyncFailure.unauthorized,
           );
         }
         if (response.statusCode == 404) {
@@ -215,6 +281,7 @@ class GroupSyncService {
           throw const GroupSyncException(
             'El código de grupo no existe o ya no está disponible.',
             statusCode: 404,
+            reason: GroupSyncFailure.groupMissing,
           );
         }
         if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -222,6 +289,9 @@ class GroupSyncService {
           throw GroupSyncException(
             'No se pudo abrir el canal del grupo (${response.statusCode}).',
             statusCode: response.statusCode,
+            reason: response.statusCode == 401
+                ? GroupSyncFailure.unauthorized
+                : GroupSyncFailure.network,
           );
         }
         retry = const Duration(seconds: 1);
@@ -311,7 +381,11 @@ class GroupSyncService {
       return;
     }
     try {
-      await _send('DELETE', '/groups/$code/members/$memberId');
+      final String encodedId = Uri.encodeComponent(memberId.trim());
+      await _send(
+        'DELETE',
+        '/groups/$code/members/$encodedId?actorId=$encodedId',
+      );
     } on GroupSyncException catch (error) {
       if (error.statusCode == 404) return;
       rethrow;
@@ -323,6 +397,7 @@ class GroupSyncService {
     GroupMember member,
     String text, {
     String? id,
+    bool isCat = false,
   }) async {
     final String code = _requireCode(groupCode);
     final String clean = text.trim();
@@ -341,6 +416,7 @@ class GroupSyncService {
       memberName: sender.displayName,
       text: _limit(clean, 500),
       createdAt: DateTime.now().toUtc(),
+      isCat: isCat,
     );
     if (!isRemote) {
       await _saveLocalMessage(code, message);
@@ -349,9 +425,20 @@ class GroupSyncService {
     final Map<String, dynamic> response = await _send(
       'POST',
       '/groups/$code/messages',
-      body: <String, dynamic>{'message': message.toJson()},
+      body: <String, dynamic>{
+        'message': message.toJson(),
+        'actorId': sender.id,
+      },
     );
-    return GroupChatMessage.fromJson(_payloadMap(response, 'message'));
+    final Map<String, dynamic> payload = _payloadMap(response, 'message');
+    if ((payload['id']?.toString() ?? '').isEmpty &&
+        (payload['text']?.toString() ?? '').isEmpty) {
+      throw const GroupSyncException(
+        'El servidor no confirmó el mensaje enviado.',
+        reason: GroupSyncFailure.server,
+      );
+    }
+    return GroupChatMessage.fromJson(payload);
   }
 
   Future<GroupMember> updateMemberCat(
@@ -376,9 +463,16 @@ class GroupSyncService {
     final Map<String, dynamic> response = await _send(
       'POST',
       '/groups/$code/members',
-      body: payload.toJson(),
+      body: <String, dynamic>{
+        'memberId': payload.id,
+        'actorId': payload.id,
+        'catName': payload.catName,
+        'catStyleId': payload.catStyleId,
+      },
     );
-    return GroupMember.fromJson(_payloadMap(response, 'member'));
+    final Map<String, dynamic> memberJson = _payloadMap(response, 'member');
+    memberJson.putIfAbsent('id', () => payload.id);
+    return GroupMember.fromJson(memberJson);
   }
 
   Future<GroupCatComment> addCatComment(
@@ -431,7 +525,10 @@ class GroupSyncService {
     final Map<String, dynamic> response = await _send(
       'POST',
       '/groups/$code/cats/${Uri.encodeComponent(ownerId)}/comments',
-      body: <String, dynamic>{'comment': comment.toJson()},
+      body: <String, dynamic>{
+        'comment': comment.toJson(),
+        'actorId': sender.id,
+      },
     );
     return GroupCatComment.fromJson(_payloadMap(response, 'comment'));
   }
@@ -440,6 +537,22 @@ class GroupSyncService {
     final Object? value = json[key];
     if (value is Map) return Map<String, dynamic>.from(value);
     return json;
+  }
+
+  String _notFoundMessage(String path, http.Response response) {
+    final String serverMessage = _errorMessage(response);
+    if (path.contains('/cats/')) {
+      return serverMessage.contains('El código de grupo')
+          ? 'El gato de ese miembro ya no está disponible. '
+              'Actualiza el grupo e inténtalo de nuevo.'
+          : serverMessage;
+    }
+    if (path.contains('/tasks/')) {
+      return serverMessage.contains('El código de grupo')
+          ? 'Esa tarea ya no está en el grupo.'
+          : serverMessage;
+    }
+    return 'El código de grupo no existe o ya no está disponible.';
   }
 
   Future<GroupSnapshot> _localSync(String code, GroupMember member) async {
@@ -506,18 +619,32 @@ class GroupSyncService {
         throw const GroupSyncException(
           'El servidor rechazó la API key del grupo.',
           statusCode: 401,
+          reason: GroupSyncFailure.unauthorized,
+        );
+      }
+      if (response.statusCode == 403) {
+        throw GroupSyncException(
+          _errorMessage(response),
+          statusCode: 403,
+          reason: GroupSyncFailure.unauthorized,
         );
       }
       if (response.statusCode == 404) {
-        throw const GroupSyncException(
-          'El código de grupo no existe o ya no está disponible.',
+        throw GroupSyncException(
+          _notFoundMessage(path, response),
           statusCode: 404,
+          reason: path.contains('/cats/') || path.contains('/tasks/')
+              ? GroupSyncFailure.memberMissing
+              : GroupSyncFailure.groupMissing,
         );
       }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw GroupSyncException(
           _errorMessage(response),
           statusCode: response.statusCode,
+          reason: response.statusCode >= 400 && response.statusCode < 500
+              ? GroupSyncFailure.validation
+              : GroupSyncFailure.server,
         );
       }
       if (response.body.trim().isEmpty) return <String, dynamic>{};
@@ -534,12 +661,14 @@ class GroupSyncService {
     } on TimeoutException {
       throw const GroupSyncException(
         'El servidor de grupos tardó demasiado en responder.',
+        reason: GroupSyncFailure.network,
       );
     } catch (error) {
       debugPrint('Error de sincronización de grupo: $error');
       throw const GroupSyncException(
         'No se pudo conectar con el servidor de grupos. '
         'Revisa la URL, la red y que el backend esté encendido.',
+        reason: GroupSyncFailure.network,
       );
     }
   }

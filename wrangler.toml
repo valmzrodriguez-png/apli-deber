@@ -3,7 +3,7 @@ main = "server/cloudflare_worker.mjs"
 compatibility_date = "2025-05-01"
 
 [vars]
-MEMBER_TTL_SECONDS = "45"
+MEMBER_TTL_SECONDS = "180"
 
 [[durable_objects.bindings]]
 name = "GROUP_ROOMS"

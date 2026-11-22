@@ -5,7 +5,7 @@ const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 function corsHeaders() {
   return {
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Actor-Id',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
   };
 }
@@ -38,7 +38,7 @@ function parseDate(value) {
 }
 
 function memberTtlMs(env) {
-  return Math.max(15000, Number(env.MEMBER_TTL_SECONDS || 45) * 1000);
+  return Math.max(15000, Number(env.MEMBER_TTL_SECONDS || 180) * 1000);
 }
 
 function limitText(value, max) {
@@ -68,7 +68,7 @@ function normalizeComments(raw, fallback = []) {
     .slice(-50);
 }
 
-function normalizeMember(raw, previous = null) {
+function normalizeMember(raw, previous = null, options = {}) {
   if (!raw || typeof raw !== 'object') return null;
   const id = String(raw.id || '').trim();
   if (!id) return null;
@@ -77,21 +77,26 @@ function normalizeMember(raw, previous = null) {
   const hasCatStyle = Object.prototype.hasOwnProperty.call(raw, 'catStyleId');
   const hasComments = Object.prototype.hasOwnProperty.call(raw, 'catComments');
   const incomingComments = hasComments ? normalizeComments(raw.catComments) : [];
+  const preserveCat = options.preserveCat === true;
+  const preserveComments = options.preserveComments === true;
+  const catName = hasCatName && limitText(raw.catName, 24)
+    ? limitText(raw.catName, 24)
+    : previous?.catName || 'Gatito';
+  const catStyleId = hasCatStyle && CAT_STYLES.has(String(raw.catStyleId))
+    ? String(raw.catStyleId)
+    : previous?.catStyleId || 'black';
+  const catComments = incomingComments.length
+    ? incomingComments
+    : previous?.catComments || [];
   return {
     id,
     name: limitText(raw.name, 40),
     email: limitText(raw.email, 120),
     lastSeen: seenAt,
     updatedAt: seenAt,
-    catName: hasCatName && limitText(raw.catName, 24)
-      ? limitText(raw.catName, 24)
-      : previous?.catName || 'Gatito',
-    catStyleId: hasCatStyle && CAT_STYLES.has(String(raw.catStyleId))
-      ? String(raw.catStyleId)
-      : previous?.catStyleId || 'black',
-    catComments: incomingComments.length
-      ? incomingComments
-      : previous?.catComments || [],
+    catName: preserveCat && previous ? previous.catName : catName,
+    catStyleId: preserveCat && previous ? previous.catStyleId : catStyleId,
+    catComments: preserveComments ? previous?.catComments || [] : catComments,
   };
 }
 
@@ -116,7 +121,7 @@ function normalizeTask(raw, code) {
 
 function normalizeMessage(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const memberId = limitText(raw.memberId, 80);
+  const memberId = limitText(raw.memberId || raw.actorId, 80);
   const text = limitText(raw.text, 500);
   if (!memberId || !text) return null;
   const id =
@@ -128,12 +133,13 @@ function normalizeMessage(raw) {
     memberName: limitText(raw.memberName || 'Estudiante', 40) || 'Estudiante',
     text,
     createdAt: parseDate(raw.createdAt) || nowIso(),
+    isCat: raw.isCat === true,
   };
 }
 
 function normalizeComment(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const memberId = limitText(raw.memberId, 80);
+  const memberId = limitText(raw.memberId || raw.actorId, 80);
   const text = limitText(raw.text, 300);
   if (!memberId || !text) return null;
   const id =
@@ -146,6 +152,65 @@ function normalizeComment(raw) {
     text,
     createdAt: parseDate(raw.createdAt) || nowIso(),
   };
+}
+
+function storeMember(group, member) {
+  const stored = group.members[member.id];
+  const changed =
+    !stored ||
+    stored.name !== member.name ||
+    stored.email !== member.email ||
+    stored.catName !== member.catName ||
+    stored.catStyleId !== member.catStyleId ||
+    JSON.stringify(stored.catComments || []) !==
+      JSON.stringify(member.catComments || []);
+  group.members[member.id] = member;
+  if (changed) {
+    group.updatedAt = member.updatedAt || nowIso();
+    group.revision += 1;
+  }
+  return changed;
+}
+
+function applyMemberPatch(group, rawMember, actorId) {
+  if (!rawMember || typeof rawMember !== 'object') {
+    return { status: 400, error: 'El miembro necesita id.' };
+  }
+  const targetId = String(
+    rawMember.id || rawMember.memberId || actorId || '',
+  ).trim();
+  if (actorId && targetId && actorId !== targetId) {
+    return {
+      status: 403,
+      error: 'El memberId no coincide con el miembro destino.',
+    };
+  }
+  if (!targetId) return { status: 400, error: 'El miembro necesita id.' };
+  const previous = group.members[targetId];
+  const base = previous || normalizeMember({ ...rawMember, id: targetId });
+  if (!base) return { status: 400, error: 'El miembro necesita id.' };
+  const has = (key) => Object.prototype.hasOwnProperty.call(rawMember, key);
+  const catName = has('catName')
+    ? limitText(rawMember.catName, 24) || base.catName
+    : base.catName;
+  const catStyleId =
+    has('catStyleId') && CAT_STYLES.has(String(rawMember.catStyleId))
+      ? String(rawMember.catStyleId)
+      : base.catStyleId;
+  const timestamp = nowIso();
+  const member = {
+    ...base,
+    id: targetId,
+    name: has('name') ? limitText(rawMember.name, 40) : base.name,
+    email: has('email') ? limitText(rawMember.email, 120) : base.email,
+    catName,
+    catStyleId,
+    catComments: previous?.catComments || [],
+    lastSeen: timestamp,
+    updatedAt: timestamp,
+  };
+  const changed = storeMember(group, member);
+  return { member, changed };
 }
 
 function pruneMembers(group, ttl) {
@@ -306,14 +371,14 @@ export class GroupRoom {
     const itemId = segments[3] ? decodeURIComponent(segments[3]) : '';
     const subcollection = segments[4] || '';
     const ttl = memberTtlMs(this.env);
-    const creating = request.headers.get('X-Group-Create') === '1';
+    const creating =
+      request.method === 'POST' &&
+      collection === 'sync' &&
+      request.headers.get('X-Group-Create') === '1';
     let group = await this.loadGroup(code, creating);
     if (!group) {
       return json(
-        {
-          error: 'El código de grupo no existe o ya no está disponible.',
-          statusCode: 404,
-        },
+        { error: 'El código de grupo no existe o ya no está disponible.' },
         404,
       );
     }
@@ -335,32 +400,26 @@ export class GroupRoom {
       } catch {
         body = {};
       }
-      const previous = normalizeMember(body.member, group.members[
-        String(body.member?.id || '').trim()
-      ]);
-      const member = previous
-        ? {
-            ...previous,
-            lastSeen: nowIso(),
-            updatedAt: nowIso(),
-          }
-        : null;
-      if (!member) return json({ error: 'El miembro necesita id.' }, 400);
-      const stored = group.members[member.id];
-      const changed =
-        !stored ||
-        stored.name !== member.name ||
-        stored.email !== member.email ||
-        stored.catName !== member.catName ||
-        stored.catStyleId !== member.catStyleId ||
-        JSON.stringify(stored.catComments || []) !==
-          JSON.stringify(member.catComments || []);
-      group.members[member.id] = member;
-      if (changed) {
-        group.updatedAt = member.lastSeen;
-        group.revision += 1;
-        await this.commit(group);
-      }
+      const rawMember = body.member || {};
+      const id = String(rawMember.id || '').trim();
+      if (!id) return json({ error: 'El miembro necesita id.' }, 400);
+      const previous = group.members[id];
+      const base = previous || normalizeMember(rawMember);
+      if (!base) return json({ error: 'El miembro necesita id.' }, 400);
+      const timestamp = nowIso();
+      const has = (key) => Object.prototype.hasOwnProperty.call(rawMember, key);
+      const member = {
+        ...base,
+        id,
+        name: has('name') ? limitText(rawMember.name, 40) : base.name,
+        email: has('email') ? limitText(rawMember.email, 120) : base.email,
+        catName: base.catName,
+        catStyleId: base.catStyleId,
+        catComments: previous?.catComments || [],
+        lastSeen: timestamp,
+        updatedAt: timestamp,
+      };
+      if (storeMember(group, member)) await this.commit(group);
       return json(snapshotFor(group, ttl));
     }
 
@@ -413,30 +472,36 @@ export class GroupRoom {
           body = {};
         }
         const rawMember = body.member || body;
-        const member = normalizeMember(
-          rawMember,
-          group.members[String(rawMember?.id || '').trim()],
-        );
-        if (!member) return json({ error: 'El miembro necesita id.' }, 400);
-        member.lastSeen = nowIso();
-        member.updatedAt = member.lastSeen;
-        const stored = group.members[member.id];
-        const changed =
-          !stored ||
-          stored.name !== member.name ||
-          stored.email !== member.email ||
-          stored.catName !== member.catName ||
-          stored.catStyleId !== member.catStyleId ||
-          JSON.stringify(stored.catComments || []) !==
-            JSON.stringify(member.catComments || []);
-        group.members[member.id] = member;
-        if (changed) {
-          group.revision += 1;
-          await this.commit(group);
-        }
-        return json(member);
+        const actorId = String(
+          body.actorId ||
+            rawMember?.actorId ||
+            request.headers.get('X-Actor-Id') ||
+            '',
+        ).trim();
+        const result = applyMemberPatch(group, rawMember, actorId);
+        if (result.error) return json({ error: result.error }, result.status);
+        if (result.changed) await this.commit(group);
+        return json(result.member);
       }
       if (request.method === 'DELETE' && itemId) {
+        let body = {};
+        try {
+          body = await request.json();
+        } catch {
+          body = {};
+        }
+        const actorId = String(
+          url.searchParams.get('actorId') ||
+            body.actorId ||
+            request.headers.get('X-Actor-Id') ||
+            '',
+        ).trim();
+        if (actorId && actorId !== itemId) {
+          return json(
+            { error: 'El actorId no coincide con el miembro que se elimina.' },
+            403,
+          );
+        }
         if (!group.members[itemId]) return json({ ok: true });
         delete group.members[itemId];
         group.updatedAt = nowIso();
@@ -457,9 +522,30 @@ export class GroupRoom {
         } catch {
           body = {};
         }
-        const message = normalizeMessage(body.message || body);
+        const raw = body.message && typeof body.message === 'object'
+          ? body.message
+          : body;
+        const memberId = String(
+          body.actorId ||
+            raw.actorId ||
+            request.headers.get('X-Actor-Id') ||
+            '',
+        ).trim();
+        if (!memberId) {
+          return json({ error: 'Falta el actorId del remitente.' }, 400);
+        }
+        if (String(raw.memberId || '').trim() && raw.memberId !== memberId) {
+          return json(
+            { error: 'No puedes enviar un mensaje como otro miembro.' },
+            403,
+          );
+        }
+        const message = normalizeMessage({ ...raw, memberId });
         if (!message) {
           return json({ error: 'El mensaje necesita texto y remitente.' }, 400);
+        }
+        if (!group.members[message.memberId]) {
+          return json({ error: 'El remitente no pertenece al grupo.' }, 403);
         }
         group.messages = [...(group.messages || []), message].slice(-200);
         group.updatedAt = message.createdAt;
@@ -473,7 +559,13 @@ export class GroupRoom {
       if (request.method === 'POST' && itemId) {
         const owner = group.members[itemId];
         if (!owner) {
-          return json({ error: 'El miembro ya no está en el grupo.' }, 404);
+          return json(
+            {
+              error:
+                'El gato de ese miembro ya no está disponible. Sincroniza el grupo e inténtalo de nuevo.',
+            },
+            404,
+          );
         }
         let body;
         try {
@@ -481,9 +573,50 @@ export class GroupRoom {
         } catch {
           body = {};
         }
-        const comment = normalizeComment(body.comment || body);
+        const raw = body.comment && typeof body.comment === 'object'
+          ? body.comment
+          : body;
+        const memberId = String(
+          body.actorId ||
+            raw.actorId ||
+            request.headers.get('X-Actor-Id') ||
+            '',
+        ).trim();
+        if (!memberId) {
+          return json({ error: 'Falta el actorId del autor.' }, 400);
+        }
+        if (String(raw.memberId || '').trim() && raw.memberId !== memberId) {
+          return json(
+            { error: 'El autor del comentario no pertenece al grupo.' },
+            403,
+          );
+        }
+        const comment = normalizeComment({ ...raw, memberId });
         if (!comment) {
           return json({ error: 'El comentario necesita texto y autor.' }, 400);
+        }
+        if (!group.members[comment.memberId]) {
+          return json(
+            { error: 'El autor del comentario no pertenece al grupo.' },
+            403,
+          );
+        }
+        const explicitActor = String(
+          raw.actorId ||
+            body.actorId ||
+            request.headers.get('X-Actor-Id') ||
+            '',
+        ).trim();
+        if (explicitActor && explicitActor !== comment.memberId) {
+          return json(
+            {
+              error:
+                comment.memberId === itemId
+                  ? 'No puedes suplantar al dueño del gato.'
+                  : 'El autor del comentario no pertenece al grupo.',
+            },
+            403,
+          );
         }
         owner.catComments = [...(owner.catComments || []), comment].slice(-50);
         group.updatedAt = comment.createdAt;
