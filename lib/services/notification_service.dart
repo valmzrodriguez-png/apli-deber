@@ -8,6 +8,8 @@ import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../core/constants/app_constants.dart';
+import '../core/utils/cat_notification_icon.dart';
+import '../data/models/cat_style.dart';
 import 'alarm_alert_service.dart';
 
 enum SchedulePermissionStatus { ok, notifications, exactAlarms, both }
@@ -38,6 +40,7 @@ class NotificationService {
   bool alarmsEnabled = true;
   String alarmSound = 'alarma';
   String customAlarmPath = '';
+  CatColorStyle catStyle = CatColorStyle.black;
 
   Future<void> initialize() async {
     if (_initialized) return;
@@ -218,6 +221,10 @@ class NotificationService {
     final Int64List? pattern = vibration
         ? Int64List.fromList(AlarmAlertService.vibrationPattern)
         : null;
+    final Uint8List? catBytes = await CatNotificationIcon.bytesFor(catStyle);
+    final AndroidBitmap<Object>? catLargeIcon = catBytes == null
+        ? null
+        : ByteArrayAndroidBitmap(catBytes);
 
     final AndroidFlutterLocalNotificationsPlugin? android = _plugin
         .resolvePlatformSpecificImplementation<
@@ -263,6 +270,7 @@ class NotificationService {
           priority: Priority.high,
           ticker: title,
           icon: '@drawable/ic_stat_notify',
+          largeIcon: catLargeIcon,
           playSound: sound,
           sound: androidSound,
           enableVibration: vibration,

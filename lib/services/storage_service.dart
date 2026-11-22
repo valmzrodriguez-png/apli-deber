@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/models/academic_task.dart';
 import '../data/models/app_settings.dart';
 import '../data/models/app_user.dart';
+import '../data/models/cat_position.dart';
 import '../data/models/study_material.dart';
 import '../data/models/subject.dart';
 
@@ -17,6 +18,7 @@ class StorageService {
   static const String _onboardingKey = 'aplideber_onboarding_v1';
   static const String _userKey = 'aplideber_user_v1';
   static const String _settingsKey = 'aplideber_settings_v1';
+  static const String _catPositionKey = 'aplideber_cat_position_v1';
   static const String _studyMaterialsKey = 'aplideber_study_materials_v1';
   static const String _accountsKey = 'aplideber_accounts_v1';
 
@@ -54,6 +56,7 @@ class StorageService {
       _subjectsKey: _key(_subjectsKey),
       _tasksKey: _key(_tasksKey),
       _settingsKey: _key(_settingsKey),
+      _catPositionKey: _key(_catPositionKey),
       _studyMaterialsKey: _key(_studyMaterialsKey),
     };
     bool migrated = false;
@@ -197,6 +200,26 @@ class StorageService {
 
   Future<void> saveSettings(AppSettings settings) async {
     await _preferences.setString(_key(_settingsKey), jsonEncode(settings.toJson()));
+  }
+
+  CatPosition loadCatPosition() {
+    final String? raw = _preferences.getString(_key(_catPositionKey));
+    if (raw == null || raw.isEmpty) return const CatPosition();
+    try {
+      final Map<String, dynamic> json = Map<String, dynamic>.from(
+        jsonDecode(raw) as Map<dynamic, dynamic>,
+      );
+      return CatPosition.fromJson(json);
+    } catch (_) {
+      return const CatPosition();
+    }
+  }
+
+  Future<void> saveCatPosition(CatPosition position) async {
+    await _preferences.setString(
+      _key(_catPositionKey),
+      jsonEncode(position.clamped.toJson()),
+    );
   }
 
   List<StudyMaterial> loadStudyMaterials() {

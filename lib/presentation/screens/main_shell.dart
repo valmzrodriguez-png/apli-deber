@@ -4,7 +4,7 @@ import 'package:provider/provider.dart';
 import '../../services/alarm_alert_service.dart';
 import '../../services/notification_service.dart';
 import '../controllers/activity_controller.dart';
-import '../widgets/cat_mascot_widget.dart';
+import '../widgets/draggable_cat_overlay.dart';
 import 'calendar_screen.dart';
 import 'home_screen.dart';
 import 'more_screen.dart';
@@ -101,14 +101,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 ),
               ),
             ),
-          Positioned(
-            top: MediaQuery.paddingOf(context).top + kToolbarHeight + 4,
-            right: 8,
-            child: const CatMascotWidget(
-              docked: true,
-              margin: EdgeInsets.zero,
-            ),
-          ),
+          const DraggableCatOverlay(),
         ],
       ),
       bottomNavigationBar: NavigationBar(

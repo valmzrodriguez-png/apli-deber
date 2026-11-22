@@ -13,6 +13,19 @@ extension TaskScopeLabel on TaskScope {
   }
 }
 
+int _readNotificationId(Map<String, dynamic> json) {
+  final int stored = (json['notificationId'] as num?)?.toInt() ?? 0;
+  if (stored > 0) return stored;
+  final String id = (json['id'] as String? ?? '').trim();
+  if (id.isEmpty) return 0;
+  int hash = 0x811c9dc5;
+  for (final int codeUnit in id.codeUnits) {
+    hash = ((hash ^ codeUnit) * 0x01000193) & 0xffffffff;
+  }
+  final int generated = hash & 0x7fffffff;
+  return generated == 0 ? 1 : generated;
+}
+
 class AcademicTask {
   const AcademicTask({
     required this.id,
@@ -32,7 +45,6 @@ class AcademicTask {
     this.isImportant = false,
     this.alarmEnabled = false,
     this.reminderMessage,
-    this.silent = false,
     this.completedBy = const <String>[],
   });
 
@@ -53,7 +65,6 @@ class AcademicTask {
   final bool isImportant;
   final bool alarmEnabled;
   final String? reminderMessage;
-  final bool silent;
   final List<String> completedBy;
 
   bool get isGroup => scope == TaskScope.group;
@@ -89,7 +100,6 @@ class AcademicTask {
       'isImportant': isImportant,
       'alarmEnabled': alarmEnabled,
       'reminderMessage': reminderMessage,
-      'silent': silent,
       'completedBy': completedBy,
     };
   }
@@ -110,7 +120,7 @@ class AcademicTask {
       completedAt: DateTime.tryParse(json['completedAt'] as String? ?? ''),
       reminderMinutesBefore:
           (json['reminderMinutesBefore'] as num?)?.toInt() ?? 30,
-      notificationId: (json['notificationId'] as num?)?.toInt() ?? 0,
+      notificationId: _readNotificationId(json),
       createdAt:
           DateTime.tryParse(json['createdAt'] as String? ?? '') ??
           DateTime.now(),
@@ -121,7 +131,6 @@ class AcademicTask {
       isImportant: json['isImportant'] as bool? ?? false,
       alarmEnabled: json['alarmEnabled'] as bool? ?? false,
       reminderMessage: json['reminderMessage'] as String?,
-      silent: json['silent'] as bool? ?? false,
       completedBy: rawCompletedBy
           .map((dynamic item) => item.toString().trim())
           .where((String id) => id.isNotEmpty)
@@ -148,7 +157,6 @@ class AcademicTask {
     bool? alarmEnabled,
     String? reminderMessage,
     bool clearReminderMessage = false,
-    bool? silent,
     List<String>? completedBy,
   }) {
     return AcademicTask(
@@ -169,11 +177,10 @@ class AcademicTask {
       groupId: clearGroupId ? null : (groupId ?? this.groupId),
       isImportant: isImportant ?? this.isImportant,
       alarmEnabled: alarmEnabled ?? this.alarmEnabled,
-      reminderMessage: clearReminderMessage
-          ? null
-          : (reminderMessage ?? this.reminderMessage),
-      silent: silent ?? this.silent,
-      completedBy: completedBy ?? this.completedBy,
+        reminderMessage: clearReminderMessage
+            ? null
+            : (reminderMessage ?? this.reminderMessage),
+        completedBy: completedBy ?? this.completedBy,
     );
   }
 }

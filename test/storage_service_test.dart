@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:aplideber/data/models/academic_task.dart';
 import 'package:aplideber/data/models/app_settings.dart';
+import 'package:aplideber/data/models/cat_position.dart';
 import 'package:aplideber/data/models/subject.dart';
 import 'package:aplideber/services/storage_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -72,6 +73,25 @@ void main() {
 
     final StorageService reopened = await StorageService.create();
     expect(reopened.loadOnboardingCompleted(), isTrue);
+  });
+
+  test('guarda la posición del gato por cuenta', () async {
+    final StorageService storage = await StorageService.create();
+    await storage.saveCatPosition(const CatPosition(x: 0.25, y: 0.75));
+
+    StorageService.setActiveAccount('ana');
+    final StorageService anaStorage = await StorageService.create();
+    await anaStorage.saveCatPosition(const CatPosition(x: 0.1, y: 0.2));
+
+    StorageService.resetActiveAccount();
+    final StorageService shared = await StorageService.create();
+    expect(shared.loadCatPosition().x, closeTo(0.25, 0.001));
+    expect(shared.loadCatPosition().y, closeTo(0.75, 0.001));
+
+    StorageService.setActiveAccount('ana');
+    final StorageService anaReopened = await StorageService.create();
+    expect(anaReopened.loadCatPosition().x, closeTo(0.1, 0.001));
+    expect(anaReopened.loadCatPosition().y, closeTo(0.2, 0.001));
   });
 
   test('ignora JSON corrupto y registros sin id', () async {

@@ -851,7 +851,6 @@ class ActivityController extends ChangeNotifier {
                 task.isImportant.toString(),
                 task.alarmEnabled.toString(),
                 task.reminderMessage ?? '',
-                task.silent.toString(),
                 task.completedBy.join(','),
               ].join('|'),
             )
@@ -908,6 +907,7 @@ class ActivityController extends ChangeNotifier {
     _notifications.alarmsEnabled = _settings.alarmsEnabled;
     _notifications.alarmSound = _settings.alarmSound;
     _notifications.customAlarmPath = _settings.customAlarmPath;
+    _notifications.catStyle = _settings.catColorStyle;
   }
 
   Future<void> completeOnboarding(List<Subject> subjects) async {
@@ -1282,8 +1282,8 @@ class ActivityController extends ChangeNotifier {
   String _alertPayload(AcademicTask task, String title, String body) =>
       AlarmAlert(
         taskId: task.id,
-        sound: !task.silent,
-        vibration: !task.silent,
+        sound: true,
+        vibration: true,
         alarm: task.alarmEnabled,
         title: title,
         body: body,

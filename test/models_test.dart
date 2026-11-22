@@ -1,6 +1,7 @@
 import 'package:aplideber/core/constants/app_constants.dart';
 import 'package:aplideber/data/models/academic_task.dart';
 import 'package:aplideber/data/models/app_settings.dart';
+import 'package:aplideber/data/models/cat_position.dart';
 import 'package:aplideber/data/models/group_cat_comment.dart';
 import 'package:aplideber/data/models/group_chat_message.dart';
 import 'package:aplideber/data/models/group_member.dart';
@@ -154,7 +155,20 @@ void main() {
       expect(restored.description, isEmpty);
       expect(restored.isCompleted, isFalse);
       expect(restored.reminderMinutesBefore, 30);
-      expect(restored.notificationId, 0);
+      expect(restored.notificationId, greaterThan(0));
+    });
+
+    test('asigna ids de notificación distintos a tareas legacy', () {
+      final AcademicTask first = AcademicTask.fromJson(<String, dynamic>{
+        'id': 'legacy-1',
+      });
+      final AcademicTask second = AcademicTask.fromJson(<String, dynamic>{
+        'id': 'legacy-2',
+      });
+
+      expect(first.notificationId, greaterThan(0));
+      expect(second.notificationId, greaterThan(0));
+      expect(first.notificationId, isNot(second.notificationId));
     });
   });
 
@@ -293,6 +307,31 @@ void main() {
       expect(GroupMember.fromJson(<String, dynamic>{
         'id': 'legacy-id',
       }).displayCatName, 'Gatito');
+    });
+  });
+
+  group('CatPosition', () {
+    test('limita coordenadas y tolera datos inválidos', () {
+      final CatPosition restored = CatPosition.fromJson(<String, dynamic>{
+        'x': 4,
+        'y': 'no-numero',
+      });
+
+      expect(restored.x, 1);
+      expect(restored.y, CatPosition.defaultY);
+      expect(
+        const CatPosition(x: -2, y: 3).clamped.x,
+        0,
+      );
+      expect(const CatPosition(x: -2, y: 3).clamped.y, 1);
+    });
+
+    test('serializa la posición elegida', () {
+      const CatPosition position = CatPosition(x: 0.35, y: 0.6);
+      final CatPosition restored = CatPosition.fromJson(position.toJson());
+
+      expect(restored.x, closeTo(0.35, 0.001));
+      expect(restored.y, closeTo(0.6, 0.001));
     });
   });
 }

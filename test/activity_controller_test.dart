@@ -1,5 +1,7 @@
 import 'package:aplideber/core/utils/app_date_utils.dart';
 import 'package:aplideber/data/models/academic_task.dart';
+import 'package:aplideber/data/models/app_settings.dart';
+import 'package:aplideber/data/models/cat_style.dart';
 import 'package:aplideber/data/models/subject.dart';
 import 'package:aplideber/presentation/controllers/activity_controller.dart';
 import 'package:aplideber/services/alarm_alert_service.dart';
@@ -118,6 +120,14 @@ void main() {
     await controller.initialize();
   });
 
+  test('aplica el estilo del gato a las notificaciones', () async {
+    await controller.setSettings(
+      const AppSettings(catColorStyle: CatColorStyle.orange),
+    );
+
+    expect(notifications.catStyle, CatColorStyle.orange);
+  });
+
   test('initialize deja el estado listo y sin configurar', () {
     expect(controller.isLoading, isFalse);
     expect(controller.isConfigured, isFalse);
@@ -200,7 +210,7 @@ void main() {
     },
   );
 
-  test('el payload conserva alarma y recordatorio silencioso', () async {
+  test('todas las tareas programan recordatorios con aviso audible', () async {
     await controller.completeOnboarding(<Subject>[math]);
     final DateTime dueAt = DateTime.now().add(const Duration(days: 1));
     await controller.addTask(
@@ -213,11 +223,11 @@ void main() {
     );
     await controller.addTask(
       buildTask(
-        id: 'task-silent',
+        id: 'task-normal',
         subjectId: math.id,
         dueAt: dueAt,
         notificationId: 12,
-      ).copyWith(silent: true),
+      ),
     );
 
     final List<AlarmAlert> alerts = notifications.payloads
@@ -227,15 +237,15 @@ void main() {
     final AlarmAlert alarm = alerts.firstWhere(
       (AlarmAlert item) => item.taskId == 'task-alarm',
     );
-    final AlarmAlert silent = alerts.firstWhere(
-      (AlarmAlert item) => item.taskId == 'task-silent',
+    final AlarmAlert normal = alerts.firstWhere(
+      (AlarmAlert item) => item.taskId == 'task-normal',
     );
     expect(alarm.alarm, isTrue);
     expect(alarm.sound, isTrue);
     expect(alarm.vibration, isTrue);
-    expect(silent.alarm, isFalse);
-    expect(silent.sound, isFalse);
-    expect(silent.vibration, isFalse);
+    expect(normal.alarm, isFalse);
+    expect(normal.sound, isTrue);
+    expect(normal.vibration, isTrue);
   });
 
   test('calcula progreso por día y por semana', () async {

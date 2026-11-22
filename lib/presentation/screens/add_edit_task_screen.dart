@@ -57,7 +57,6 @@ class _AddEditTaskScreenState extends State<AddEditTaskScreen> {
   late TaskScope _scope;
   late bool _isImportant;
   late bool _alarmEnabled;
-  late bool _silent;
   String? _subjectId;
   bool _saving = false;
 
@@ -87,7 +86,6 @@ class _AddEditTaskScreenState extends State<AddEditTaskScreen> {
     _scope = task?.scope ?? widget.initialScope;
     _isImportant = task?.isImportant ?? false;
     _alarmEnabled = task?.alarmEnabled ?? false;
-    _silent = task?.silent ?? false;
 
     _subjectId = task?.subjectId;
     if (_subjectId == null || controller.subjectById(_subjectId!) == null) {
@@ -351,18 +349,6 @@ class _AddEditTaskScreenState extends State<AddEditTaskScreen> {
                     ),
                     secondary: const Icon(Icons.alarm_rounded),
                   ),
-                  const Divider(height: 1),
-                  SwitchListTile.adaptive(
-                    value: _silent,
-                    onChanged: (bool value) {
-                      setState(() => _silent = value);
-                    },
-                    title: const Text('Recordatorio silencioso'),
-                    subtitle: const Text(
-                      'Muestra la notificación sin sonido para esta tarea.',
-                    ),
-                    secondary: const Icon(Icons.notifications_off_rounded),
-                  ),
                 ],
               ),
             ),
@@ -517,7 +503,6 @@ class _AddEditTaskScreenState extends State<AddEditTaskScreen> {
             isImportant: _isImportant,
             alarmEnabled: _alarmEnabled,
             reminderMessage: reminderMessage.isEmpty ? null : reminderMessage,
-            silent: _silent,
           ),
         );
       } else {
@@ -535,7 +520,6 @@ class _AddEditTaskScreenState extends State<AddEditTaskScreen> {
             alarmEnabled: _alarmEnabled,
             reminderMessage: reminderMessage.isEmpty ? null : reminderMessage,
             clearReminderMessage: reminderMessage.isEmpty,
-            silent: _silent,
           ),
         );
       }

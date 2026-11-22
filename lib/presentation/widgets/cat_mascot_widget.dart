@@ -14,12 +14,14 @@ class CatMascotWidget extends StatefulWidget {
     this.pendingCount,
     this.margin = const EdgeInsets.only(bottom: 20),
     this.docked = false,
+    this.showBubble = true,
   });
 
   final bool? hasPendingTasks;
   final int? pendingCount;
   final EdgeInsets margin;
   final bool docked;
+  final bool showBubble;
 
   @override
   State<CatMascotWidget> createState() => _CatMascotWidgetState();
@@ -62,12 +64,14 @@ class _CatMascotWidgetState extends State<CatMascotWidget> {
     final bool hasPending = widget.hasPendingTasks ?? pending > 0;
     final CatColorStyle style = controller.settings.catColorStyle;
     final bool commentsEnabled = controller.settings.catCommentsEnabled;
+    final bool canShowBubble =
+        widget.showBubble && commentsEnabled && _bubbleVisible;
 
     final Widget cat = GestureDetector(
-      onTap: commentsEnabled ? _toggleBubble : null,
+      onTap: widget.showBubble && commentsEnabled ? _toggleBubble : null,
       child: Semantics(
         label: 'Mascota de ApliDeber',
-        button: commentsEnabled,
+        button: widget.showBubble && commentsEnabled,
         child: SizedBox(
           width: widget.docked ? 62 : 82,
           height: widget.docked ? 62 : 82,
@@ -89,7 +93,7 @@ class _CatMascotWidgetState extends State<CatMascotWidget> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.end,
           children: <Widget>[
-            if (commentsEnabled && _bubbleVisible)
+            if (canShowBubble)
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 212),
                 child: _SpeechBubble(
@@ -116,7 +120,7 @@ class _CatMascotWidgetState extends State<CatMascotWidget> {
               duration: const Duration(milliseconds: 220),
               curve: Curves.easeOutCubic,
               alignment: Alignment.centerLeft,
-              child: commentsEnabled && _bubbleVisible
+              child: canShowBubble
                   ? _SpeechBubble(
                       pendingCount: pending,
                       hasPending: hasPending,
@@ -124,7 +128,7 @@ class _CatMascotWidgetState extends State<CatMascotWidget> {
                     )
                   : Align(
                       alignment: Alignment.centerLeft,
-                      child: commentsEnabled
+                      child: widget.showBubble && commentsEnabled
                           ? TextButton.icon(
                               onPressed: _toggleBubble,
                               icon: const Icon(
