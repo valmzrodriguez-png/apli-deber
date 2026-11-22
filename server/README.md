@@ -14,9 +14,16 @@ node .\server\group_sync_server.js
 Los datos se guardan de forma persistente en `server/data/groups.json`.
 Puedes cambiar la ubicación con `APLIDEBER_DATA_FILE`.
 
-Los miembros se consideran activos durante 45 segundos desde su último
+Los miembros se consideran activos durante 180 segundos desde su último
 contacto. La app envía un heartbeat cada 4 segundos mientras el modo grupal
-está activo. Se puede ajustar con `APLIDEBER_MEMBER_TTL_SECONDS`.
+está activo. Se puede ajustar con `APLIDEBER_MEMBER_TTL_SECONDS` (en
+Cloudflare, con `MEMBER_TTL_SECONDS` en `wrangler.toml`). El valor mínimo es
+15 segundos.
+
+Los códigos de grupo solo se crean con `POST /groups`. Cualquier ruta
+`/groups/:code/...` con un código inexistente devuelve un `404` real con
+`{ "error": "El código de grupo no existe o ya no está disponible." }`; el
+servidor nunca crea grupos de forma implícita al consultarlos.
 
 ## Configurar la app
 
@@ -58,10 +65,26 @@ La configuración guardada desde la app tiene prioridad sobre esos valores.
    almacenamiento local de la cuenta.
 4. El chat del grupo, el nombre y estilo del gato de cada miembro y sus
    comentarios se guardan en el mismo espacio y llegan en el snapshot.
-5. La app consulta un snapshot cada 4 segundos y aplica los cambios de otros
-   dispositivos. Los cambios propios se envían inmediatamente.
-6. Si una escritura de tarea falla, queda pendiente y se reintenta en el
-   siguiente ciclo. La tarea individual no se mezcla con la cola grupal.
+5. El heartbeat (`POST /sync`) solo renueva la presencia: no borra ni
+   reemplaza los comentarios del gato, y conserva el nombre y el estilo que
+   ya tenía el miembro.
+6. El gato (nombre y estilo) solo se puede cambiar desde
+   `POST /groups/:code/members` enviando el `memberId` propio. Ese `memberId`
+   debe coincidir con el miembro destino; si no, la petición se rechaza con
+   `403`. Se admite el parche `{ "memberId": "...", "actorId": "...",
+   "catName": "...", "catStyleId": "..." }` y también el miembro completo
+   usado antes. Ninguna de las dos formas reemplaza `catComments`.
+7. Para enviar mensajes o comentar en el gato de otro miembro hay que
+   pertenecer al grupo y estar presente (heartbeat vigente). Un remitente o
+   autor ausente recibe `403`; un gato cuyo dueño ya no esté recibe `404`.
+   Tampoco se permite suplantar al dueño en sus comentarios.
+8. Los mensajes pueden llevar `isCat: true` para permitir respuestas
+   temáticas de gatitos en el chat; si no se envía, vale `false`.
+ 9. La app consulta un snapshot cada 15–30 segundos y aplica los cambios de
+    otros dispositivos. Los cambios propios se envían inmediatamente.
+
+10. Si una escritura de tarea falla, queda pendiente y se reintenta en el
+    siguiente ciclo. La tarea individual no se mezcla con la cola grupal.
 
 ## Prueba manual rápida
 
@@ -81,10 +104,17 @@ La configuración guardada desde la app tiene prioridad sobre esos valores.
 - `GET /groups/:code/snapshot` — snapshot sin heartbeat.
 - `GET|POST /groups/:code/tasks`
 - `DELETE /groups/:code/tasks/:id`
-- `GET|POST /groups/:code/members` — el `POST` también actualiza el gato.
-- `DELETE /groups/:code/members/:id`
-- `GET|POST /groups/:code/messages` — body `{ "message": ... }`.
-- `POST /groups/:code/cats/:memberId/comments` — body `{ "comment": ... }`.
+- `GET|POST /groups/:code/members` — el `POST` admite un parche con
+  `memberId`, `catName` y `catStyleId`, o el miembro completo; nunca cambia
+  `catComments`.
+- `DELETE /groups/:code/members/:id` — si se envía `actorId` (query, body o
+  cabecera `X-Actor-Id`), debe coincidir con `:id`.
+- `GET|POST /groups/:code/messages` — body `{ "message": ..., "actorId": ... }`;
+  el remitente se toma del `actorId`, debe pertenecer al grupo y `isCat` es
+  opcional.
+- `POST /groups/:code/cats/:memberId/comments` — body
+  `{ "comment": ..., "actorId": ... }`; el autor se toma del `actorId`, debe
+  pertenecer al grupo y el dueño debe seguir en el grupo.
 
 Todas las rutas de grupos aceptan `Authorization: Bearer <APLIDEBER_API_KEY>`
 cuando la variable de entorno está definida.

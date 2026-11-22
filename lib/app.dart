@@ -14,18 +14,26 @@ class ApliDeberApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ActivityController activity = context.watch<ActivityController>();
-    final AuthController auth = context.watch<AuthController>();
+    final bool activityLoading = context.select<ActivityController, bool>(
+      (ActivityController controller) => controller.isLoading,
+    );
+    final bool authLoading = context.select<AuthController, bool>(
+      (AuthController controller) => controller.isLoading,
+    );
+    final bool signedIn = context.select<AuthController, bool>(
+      (AuthController controller) => controller.isSignedIn,
+    );
+    final bool configured = context.select<ActivityController, bool>(
+      (ActivityController controller) => controller.isConfigured,
+    );
 
     Widget home;
-    if (activity.isLoading || auth.isLoading) {
+    if (activityLoading || authLoading) {
       home = const _LoadingScreen();
-    } else if (!auth.isSignedIn) {
+    } else if (!signedIn) {
       home = const LoginScreen();
     } else {
-      home = activity.isConfigured
-          ? const MainShell()
-          : const OnboardingScreen();
+      home = configured ? const MainShell() : const OnboardingScreen();
     }
 
     return MaterialApp(

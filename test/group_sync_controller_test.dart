@@ -62,13 +62,22 @@ class _FakeSyncService extends GroupSyncService {
     if (backend.fail) {
       throw const GroupSyncException('Sin conexión de prueba.');
     }
-    backend.members[member.id] = member;
+    final GroupMember? previous = backend.members[member.id];
+    backend.members[member.id] = previous?.copyWith(
+          name: member.name,
+          email: member.email,
+          lastSeen: member.lastSeen,
+          catName: member.catName,
+          catStyleId: member.catStyleId,
+        ) ??
+        member;
     return GroupSnapshot(
       code: groupCode,
       revision: ++backend.revision,
       members: backend.members.values.toList(),
       tasks: backend.tasks.values.toList(),
       syncedAt: DateTime.now(),
+      memberTtlSeconds: 180,
       messages: List<GroupChatMessage>.from(backend.messages),
     );
   }
@@ -86,6 +95,7 @@ class _FakeSyncService extends GroupSyncService {
       members: backend.members.values.toList(),
       tasks: backend.tasks.values.toList(),
       syncedAt: DateTime.now(),
+      memberTtlSeconds: 180,
       messages: List<GroupChatMessage>.from(backend.messages),
     );
   }
@@ -134,6 +144,7 @@ class _FakeSyncService extends GroupSyncService {
     GroupMember member,
     String text, {
     String? id,
+    bool isCat = false,
   }) async {
     if (backend.fail) {
       throw const GroupSyncException('Sin conexión de prueba.');
@@ -144,6 +155,7 @@ class _FakeSyncService extends GroupSyncService {
       memberName: member.displayName,
       text: text.trim(),
       createdAt: DateTime.now(),
+      isCat: isCat,
     );
     backend.messages.add(message);
     backend.revision++;
@@ -573,6 +585,25 @@ void main() {
     await backend.close();
   });
 
+  test('marca las respuestas de los gatos como mensajes de gato', () async {
+    final GroupMember catSpeaker = GroupMember(
+      id: ana.id,
+      name: 'Misu · gato de Ana',
+      email: ana.email,
+      updatedAt: DateTime.now(),
+    );
+
+    await controller.sendGroupMessage(
+      '¿Qué tal las tareas?',
+      isCat: true,
+      speaker: catSpeaker,
+    );
+
+    expect(controller.groupMessages.single.isCat, isTrue);
+    expect(controller.groupMessages.single.memberId, ana.id);
+    expect(controller.groupMessages.single.memberName, contains('Misu'));
+  });
+
   test('el gato y sus comentarios se comparten con el grupo', () async {
     const AppUser beto = AppUser(
       id: 'beto-id',
@@ -598,7 +629,6 @@ void main() {
     );
     expect(myCat.displayCatName, 'Misu');
     expect(myCat.catStyle, CatColorStyle.orange);
-    deviceA.dispose();
 
     final ActivityController deviceB = await buildController(
       _FakeSyncService(backend),
@@ -615,7 +645,13 @@ void main() {
     expect(anaCat.catStyle, CatColorStyle.orange);
     expect(anaCat.catComments.single.text, 'Qué lindo Misu');
     expect(anaCat.catComments.single.memberName, 'Beto');
+
+    await deviceA.refreshGroup();
+    final GroupMember anaCatOnFirstDevice = deviceA.groupMemberProfiles
+        .firstWhere((GroupMember member) => member.id == ana.id);
+    expect(anaCatOnFirstDevice.catComments.single.text, 'Qué lindo Misu');
     deviceB.dispose();
+    deviceA.dispose();
     await backend.close();
   });
 }

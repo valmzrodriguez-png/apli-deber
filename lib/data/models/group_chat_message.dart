@@ -5,6 +5,7 @@ class GroupChatMessage {
     required this.memberName,
     required this.text,
     required this.createdAt,
+    this.isCat = false,
   });
 
   final String id;
@@ -12,6 +13,7 @@ class GroupChatMessage {
   final String memberName;
   final String text;
   final DateTime createdAt;
+  final bool isCat;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
@@ -19,6 +21,7 @@ class GroupChatMessage {
     'memberName': memberName,
     'text': text,
     'createdAt': createdAt.toIso8601String(),
+    'isCat': isCat,
   };
 
   factory GroupChatMessage.fromJson(Map<String, dynamic> json) {
@@ -30,6 +33,7 @@ class GroupChatMessage {
       createdAt:
           DateTime.tryParse(json['createdAt'] as String? ?? '') ??
           DateTime.now(),
+      isCat: json['isCat'] == true || json['isCat'] == 'true',
     );
   }
 }

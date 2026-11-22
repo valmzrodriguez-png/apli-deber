@@ -1,12 +1,13 @@
 import 'package:flutter/foundation.dart';
 
+import '../../core/utils/frame_safe_notifier.dart';
 import '../../data/models/app_user.dart';
 import '../../data/models/study_material.dart';
 import '../../services/ai_study_service.dart';
 import '../../services/storage_service.dart';
 import '../../services/study_content_service.dart';
 
-class StudyController extends ChangeNotifier {
+class StudyController extends ChangeNotifier with FrameSafeNotifier {
   StudyController({
     StudyContentService? contentService,
     AiStudyService? aiService,
@@ -39,7 +40,7 @@ class StudyController extends ChangeNotifier {
       debugPrint('No se pudo cargar el material de estudio: $error');
     } finally {
       _isLoading = false;
-      notifyListeners();
+      _notifySafe();
     }
   }
 
@@ -55,7 +56,7 @@ class StudyController extends ChangeNotifier {
     } catch (error) {
       debugPrint('No se pudo recargar el material de estudio: $error');
     } finally {
-      notifyListeners();
+      _notifySafe();
     }
   }
 
@@ -90,7 +91,7 @@ class StudyController extends ChangeNotifier {
     );
     _materials = <StudyMaterial>[material, ..._materials];
     await _persist();
-    notifyListeners();
+    _notifySafe();
     return material;
   }
 
@@ -116,7 +117,7 @@ class StudyController extends ChangeNotifier {
     );
     _materials = <StudyMaterial>[material, ..._materials];
     await _persist();
-    notifyListeners();
+    _notifySafe();
     return material;
   }
 
@@ -160,7 +161,7 @@ class StudyController extends ChangeNotifier {
         .map((StudyMaterial material) => material.id == id ? merged : material)
         .toList();
     await _persist();
-    notifyListeners();
+    _notifySafe();
     return merged;
   }
 
@@ -173,7 +174,7 @@ class StudyController extends ChangeNotifier {
       );
     }).toList();
     await _persist();
-    notifyListeners();
+    _notifySafe();
   }
 
   Future<void> toggleTranscript(String id, {bool? show}) async {
@@ -182,7 +183,7 @@ class StudyController extends ChangeNotifier {
       return material.copyWith(showTranscript: show ?? !material.showTranscript);
     }).toList();
     await _persist();
-    notifyListeners();
+    _notifySafe();
   }
 
   Future<void> delete(String id) async {
@@ -190,7 +191,7 @@ class StudyController extends ChangeNotifier {
         .where((StudyMaterial material) => material.id != id)
         .toList();
     await _persist();
-    notifyListeners();
+    _notifySafe();
   }
 
   StudyMaterial? byId(String id) {
@@ -203,4 +204,6 @@ class StudyController extends ChangeNotifier {
   Future<void> _persist() async {
     await _storage?.saveStudyMaterials(_materials);
   }
+
+  void _notifySafe() => notifyListeners();
 }

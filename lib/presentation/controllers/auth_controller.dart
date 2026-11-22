@@ -1,10 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/utils/frame_safe_notifier.dart';
 import '../../data/models/app_user.dart';
 import '../../services/storage_service.dart';
 
-class AuthController extends ChangeNotifier {
+class AuthController extends ChangeNotifier with FrameSafeNotifier {
   AuthController();
 
   final Uuid _uuid = const Uuid();
