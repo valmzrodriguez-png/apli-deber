@@ -11,6 +11,8 @@ class GroupMember {
     this.catName = 'Gatito',
     this.catStyleId = 'black',
     this.catComments = const <GroupCatComment>[],
+    this.catColor = '',
+    this.catMessage = '',
   }) : lastSeen = lastSeen ?? updatedAt;
 
   final String id;
@@ -21,8 +23,27 @@ class GroupMember {
   final String catName;
   final String catStyleId;
   final List<GroupCatComment> catComments;
+  final String catColor;
+  final String catMessage;
 
   CatColorStyle get catStyle => CatColorStyleInfo.fromId(catStyleId);
+
+  String get remoteCatColor {
+    final String value = catColor.trim();
+    return value.isEmpty ? catStyleId : value;
+  }
+
+  String get remoteCatStyle {
+    final String value = catName.trim();
+    return value.isEmpty ? remoteCatColor : value;
+  }
+
+  String get remoteCatMessage {
+    final String value = catMessage.trim();
+    if (value.isNotEmpty) return value;
+    if (catComments.isEmpty) return '';
+    return catComments.last.text.trim();
+  }
 
   String get displayName {
     final String trimmed = name.trim();
@@ -53,37 +74,81 @@ class GroupMember {
     'lastSeen': lastSeen.toIso8601String(),
     'catName': catName,
     'catStyleId': catStyleId,
+    'catColor': remoteCatColor,
+    'catStyle': remoteCatStyle,
+    'catMessage': remoteCatMessage,
     'catComments': catComments
         .map((GroupCatComment comment) => comment.toJson())
         .toList(),
   };
 
   factory GroupMember.fromJson(Map<String, dynamic> json) {
+    final String rawId = json['id']?.toString() ?? '';
+    final String rawName = json['name']?.toString() ?? '';
+    final String rawEmail = json['email']?.toString() ?? '';
     final DateTime updatedAt =
-        DateTime.tryParse(json['updatedAt'] as String? ?? '') ??
+        DateTime.tryParse(json['updatedAt']?.toString() ?? '') ??
         DateTime.now();
     final List<dynamic> rawComments =
         json['catComments'] is List<dynamic>
         ? json['catComments'] as List<dynamic>
         : const <dynamic>[];
+    final String rawCatColor = (json['catColor'] ?? json['catStyleId'] ?? '')
+        .toString()
+        .trim();
+    final String rawCatStyle = (json['catStyle'] ?? '').toString().trim();
+    final String rawCatName = (json['catName'] ?? '').toString().trim();
+    final String rawCatMessage = (json['catMessage'] ?? '').toString().trim();
+    final String styleSource = rawCatColor.isNotEmpty ? rawCatColor : rawCatStyle;
+    final String catStyleId = _isKnownStyle(styleSource)
+        ? styleSource.toLowerCase()
+        : CatColorStyle.black.id;
+    final String catName =
+        rawCatName.isNotEmpty
+            ? rawCatName
+            : (_isKnownStyle(rawCatStyle) ? '' : rawCatStyle);
+    List<GroupCatComment> comments = rawComments
+        .whereType<Map<dynamic, dynamic>>()
+        .map(
+          (Map<dynamic, dynamic> item) => GroupCatComment.fromJson(
+            Map<String, dynamic>.from(item),
+          ),
+        )
+        .where((GroupCatComment comment) => comment.text.trim().isNotEmpty)
+        .toList();
+    if (comments.isEmpty && rawCatMessage.isNotEmpty) {
+      final String memberName = rawName.isNotEmpty
+          ? rawName
+          : (rawEmail.isEmpty ? 'Estudiante' : rawEmail.split('@').first);
+      comments = <GroupCatComment>[
+        GroupCatComment(
+          id: 'cat-message-$rawId',
+          memberId: rawId,
+          memberName: memberName,
+          text: rawCatMessage,
+          createdAt: updatedAt,
+        ),
+      ];
+    }
     return GroupMember(
-      id: json['id'] as String? ?? '',
-      name: json['name'] as String? ?? '',
-      email: json['email'] as String? ?? '',
+      id: rawId,
+      name: rawName,
+      email: rawEmail,
       updatedAt: updatedAt,
       lastSeen:
-          DateTime.tryParse(json['lastSeen'] as String? ?? '') ?? updatedAt,
-      catName: json['catName'] as String? ?? 'Gatito',
-      catStyleId: CatColorStyleInfo.fromId(json['catStyleId'] as String?).id,
-      catComments: rawComments
-          .whereType<Map<dynamic, dynamic>>()
-          .map(
-            (Map<dynamic, dynamic> item) => GroupCatComment.fromJson(
-              Map<String, dynamic>.from(item),
-            ),
-          )
-          .where((GroupCatComment comment) => comment.text.trim().isNotEmpty)
-          .toList(),
+          DateTime.tryParse(json['lastSeen']?.toString() ?? '') ?? updatedAt,
+      catName: catName.isEmpty ? 'Gatito' : catName,
+      catStyleId: catStyleId,
+      catComments: comments,
+      catColor: rawCatColor.isNotEmpty ? rawCatColor.toLowerCase() : '',
+      catMessage: rawCatMessage,
+    );
+  }
+
+  static bool _isKnownStyle(String value) {
+    final String normalized = value.trim().toLowerCase();
+    return CatColorStyle.values.any(
+      (CatColorStyle style) => style.id == normalized,
     );
   }
 
@@ -96,6 +161,8 @@ class GroupMember {
     String? catName,
     String? catStyleId,
     List<GroupCatComment>? catComments,
+    String? catColor,
+    String? catMessage,
   }) {
     return GroupMember(
       id: id ?? this.id,
@@ -106,6 +173,8 @@ class GroupMember {
       catName: catName ?? this.catName,
       catStyleId: catStyleId ?? this.catStyleId,
       catComments: catComments ?? this.catComments,
+      catColor: catColor ?? this.catColor,
+      catMessage: catMessage ?? this.catMessage,
     );
   }
 }

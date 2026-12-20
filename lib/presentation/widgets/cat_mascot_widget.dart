@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -14,64 +13,39 @@ class CatMascotWidget extends StatefulWidget {
     this.pendingCount,
     this.margin = const EdgeInsets.only(bottom: 20),
     this.docked = false,
-    this.showBubble = true,
   });
 
   final bool? hasPendingTasks;
   final int? pendingCount;
   final EdgeInsets margin;
   final bool docked;
-  final bool showBubble;
 
   @override
   State<CatMascotWidget> createState() => _CatMascotWidgetState();
 }
 
 class _CatMascotWidgetState extends State<CatMascotWidget> {
-  bool _bubbleVisible = true;
-  Timer? _hideTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    _scheduleHide();
-  }
-
-  @override
-  void dispose() {
-    _hideTimer?.cancel();
-    super.dispose();
-  }
-
-  void _scheduleHide() {
-    _hideTimer?.cancel();
-    _hideTimer = Timer(const Duration(seconds: 7), () {
-      if (!mounted) return;
-      setState(() => _bubbleVisible = false);
-    });
-  }
+  bool _showBubble = true;
 
   void _toggleBubble() {
-    setState(() => _bubbleVisible = !_bubbleVisible);
-    if (_bubbleVisible) _scheduleHide();
+    if (!mounted) return;
+    setState(() => _showBubble = !_showBubble);
   }
 
   @override
   Widget build(BuildContext context) {
     final ActivityController controller = context.watch<ActivityController>();
-    final int pending =
-        widget.pendingCount ?? controller.pendingTasks.length;
+    final int pending = widget.pendingCount ?? controller.pendingTasks.length;
     final bool hasPending = widget.hasPendingTasks ?? pending > 0;
     final CatColorStyle style = controller.settings.catColorStyle;
-    final bool commentsEnabled = controller.settings.catCommentsEnabled;
-    final bool canShowBubble =
-        widget.showBubble && commentsEnabled && _bubbleVisible;
 
     final Widget cat = GestureDetector(
-      onTap: widget.showBubble && commentsEnabled ? _toggleBubble : null,
+      behavior: HitTestBehavior.opaque,
+      onTap: _toggleBubble,
       child: Semantics(
         label: 'Mascota de ApliDeber',
-        button: widget.showBubble && commentsEnabled,
+        container: true,
+        button: true,
         child: SizedBox(
           width: widget.docked ? 62 : 82,
           height: widget.docked ? 62 : 82,
@@ -86,6 +60,10 @@ class _CatMascotWidgetState extends State<CatMascotWidget> {
       ),
     );
 
+    final Widget? bubble = _showBubble
+        ? _SpeechBubble(pendingCount: pending, hasPending: hasPending)
+        : null;
+
     if (widget.docked) {
       return Padding(
         padding: widget.margin,
@@ -93,14 +71,10 @@ class _CatMascotWidgetState extends State<CatMascotWidget> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.end,
           children: <Widget>[
-            if (canShowBubble)
+            if (bubble != null)
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 212),
-                child: _SpeechBubble(
-                  pendingCount: pending,
-                  hasPending: hasPending,
-                  onClose: () => setState(() => _bubbleVisible = false),
-                ),
+                child: bubble,
               ),
             cat,
           ],
@@ -115,32 +89,7 @@ class _CatMascotWidgetState extends State<CatMascotWidget> {
         children: <Widget>[
           cat,
           const SizedBox(width: 6),
-          Expanded(
-            child: AnimatedSize(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.centerLeft,
-              child: canShowBubble
-                  ? _SpeechBubble(
-                      pendingCount: pending,
-                      hasPending: hasPending,
-                      onClose: () => setState(() => _bubbleVisible = false),
-                    )
-                  : Align(
-                      alignment: Alignment.centerLeft,
-                      child: widget.showBubble && commentsEnabled
-                          ? TextButton.icon(
-                              onPressed: _toggleBubble,
-                              icon: const Icon(
-                                Icons.chat_bubble_outline_rounded,
-                                size: 16,
-                              ),
-                              label: const Text('¿Qué dice el gato?'),
-                            )
-                          : const SizedBox.shrink(),
-                    ),
-            ),
-          ),
+          if (bubble != null) Expanded(child: bubble),
         ],
       ),
     );
@@ -151,12 +100,10 @@ class _SpeechBubble extends StatelessWidget {
   const _SpeechBubble({
     required this.pendingCount,
     required this.hasPending,
-    required this.onClose,
   });
 
   final int pendingCount;
   final bool hasPending;
-  final VoidCallback onClose;
 
   String get _message {
     if (!hasPending) {
@@ -175,7 +122,7 @@ class _SpeechBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
         borderRadius: const BorderRadius.only(
@@ -195,41 +142,26 @@ class _SpeechBubble extends StatelessWidget {
           ),
         ],
       ),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  _message,
-                  style: TextStyle(
-                    fontSize: 12.2,
-                    height: 1.35,
-                    fontWeight: FontWeight.w600,
-                    color: theme.colorScheme.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  hasPending
-                      ? 'Consejo: divide la tarea en pasos pequeños.'
-                      : 'Descansa un poco, te lo ganaste.',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
+          Text(
+            _message,
+            style: TextStyle(
+              fontSize: 12.2,
+              height: 1.35,
+              fontWeight: FontWeight.w600,
+              color: theme.colorScheme.onSurface,
             ),
           ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            onPressed: onClose,
-            icon: Icon(
-              Icons.close_rounded,
-              size: 17,
+          const SizedBox(height: 4),
+          Text(
+            hasPending
+                ? 'Consejo: divide la tarea en pasos pequeños.'
+                : 'Descansa un poco, te lo ganaste.',
+            style: TextStyle(
+              fontSize: 11,
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),

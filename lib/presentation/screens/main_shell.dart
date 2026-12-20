@@ -6,12 +6,8 @@ import 'package:provider/provider.dart';
 import '../../services/alarm_alert_service.dart';
 import '../../services/notification_service.dart';
 import '../controllers/activity_controller.dart';
-<<<<<<< HEAD
-import '../widgets/draggable_cat_overlay.dart';
-=======
 import '../controllers/auth_controller.dart';
-import '../widgets/cat_mascot_widget.dart';
->>>>>>> a6f96dc3473d42b432b632781ccbdfef3d48a56f
+import '../widgets/draggable_cat_overlay.dart';
 import 'calendar_screen.dart';
 import 'group_chat_screen.dart';
 import 'home_screen.dart';

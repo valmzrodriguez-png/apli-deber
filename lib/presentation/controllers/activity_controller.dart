@@ -19,19 +19,23 @@ import '../../services/group_sync_service.dart';
 import '../../services/home_widget_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/storage_service.dart';
+import '../../services/system_alarm_service.dart';
 
 class ActivityController extends ChangeNotifier with FrameSafeNotifier {
   ActivityController({
     NotificationService? notificationService,
     HomeWidgetService? homeWidgetService,
     GroupSyncService? groupSyncService,
+    SystemAlarmService? systemAlarmService,
   }) : _notifications = notificationService ?? NotificationService.instance,
        _homeWidget = homeWidgetService ?? HomeWidgetService(),
-       _groupSync = groupSyncService ?? GroupSyncService();
+       _groupSync = groupSyncService ?? GroupSyncService(),
+       _systemAlarms = systemAlarmService ?? SystemAlarmService.instance;
 
   final NotificationService _notifications;
   final HomeWidgetService _homeWidget;
   final GroupSyncService _groupSync;
+  final SystemAlarmService _systemAlarms;
   final Uuid _uuid = const Uuid();
 
   StorageService? _storage;
@@ -354,6 +358,15 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
       }
       if (_disposed || generation != _groupSessionGeneration) return;
       final GroupSnapshot snapshot = await _groupSync.syncGroup(code, me);
+      List<GroupChatMessage>? chatMessages;
+      if (_groupSync.isRemote) {
+        try {
+          chatMessages = await _groupSync.fetchChat(code);
+        } catch (error) {
+          debugPrint('No se pudo leer el chat del grupo: $error');
+        }
+      }
+      if (_disposed || generation != _groupSessionGeneration) return;
       await _applyGroupSnapshot(
         code: code,
         snapshot: snapshot,
@@ -362,6 +375,7 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
         previousError: previousError,
         previousTaskSignature: previousTaskSignature,
         previousMemberSignature: previousMemberSignature,
+        chatMessages: chatMessages,
       );
     } catch (error, stackTrace) {
       if (_disposed || generation != _groupSessionGeneration) return;
@@ -419,6 +433,7 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
     required String previousError,
     required int previousTaskSignature,
     required String previousMemberSignature,
+    List<GroupChatMessage>? chatMessages,
   }) async {
     if (_disposed || generation != _groupSessionGeneration) return;
 
@@ -431,7 +446,9 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
     _hasGroupSnapshot = true;
     _lastGroupSyncAt = DateTime.now();
     final String previousMessageSignature = _messageSignature(_groupMessages);
-    _groupMessages = List<GroupChatMessage>.from(snapshot.messages)
+    _groupMessages = List<GroupChatMessage>.from(
+      chatMessages ?? snapshot.messages,
+    )
       ..sort(
         (GroupChatMessage a, GroupChatMessage b) =>
             a.createdAt.compareTo(b.createdAt),
@@ -519,7 +536,7 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
     }
   }
 
-  Future<String> prepareGroupCreate() async {
+  Future<GroupSnapshot> _createGroupSnapshot() async {
     final AppUser? user = _currentUser;
     if (user == null) {
       throw const GroupSyncException(
@@ -540,6 +557,23 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
         'El servidor devolvió un código de grupo inválido.',
       );
     }
+    return snapshot;
+  }
+
+  Future<String> createGroupCode() async {
+    final GroupSnapshot snapshot = await _createGroupSnapshot();
+    return snapshot.code;
+  }
+
+  Future<String> prepareGroupCreate() async {
+    final AppUser? user = _currentUser;
+    if (user == null) {
+      throw const GroupSyncException(
+        'Inicia sesión antes de crear un grupo.',
+      );
+    }
+    final GroupSnapshot snapshot = await _createGroupSnapshot();
+    final String code = snapshot.code;
     await _applyGroupSnapshot(
       code: code,
       snapshot: snapshot,
@@ -745,6 +779,12 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
     if (user == null || code == null || code.isEmpty) return;
     final String clean = text.trim();
     if (clean.isEmpty) return;
+    if (_memberKey(ownerMemberId) != _memberKey(user.id)) {
+      _groupSyncError = 'Solo puedes cambiar el comentario de tu propio gato.';
+      _lastGroupSyncFailure = GroupSyncFailure.validation;
+      _notifySafe();
+      return;
+    }
     try {
       final GroupCatComment comment = await _groupSync.addCatComment(
         code,
@@ -922,7 +962,6 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
                 task.groupId ?? '',
                 task.isImportant.toString(),
                 task.alarmEnabled.toString(),
-                task.reminderMessage ?? '',
                 task.completedBy.join(','),
               ].join('|'),
             )
@@ -1295,6 +1334,13 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
   int newNotificationId() =>
       DateTime.now().microsecondsSinceEpoch.remainder(2147483647);
 
+  Future<SystemAlarmResult> openSystemAlarmFor(AcademicTask task) {
+    return _systemAlarms.openClockAlarm(
+      time: task.dueAt,
+      label: task.title,
+    );
+  }
+
   Future<void> refreshHomeWidget() async {
     final DateTime today = DateTime.now();
     await _homeWidget.update(
@@ -1305,6 +1351,7 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
   }
 
   Future<void> _scheduleReminder(AcademicTask task) async {
+    if (task.alarmEnabled) return;
     final Subject? subject = subjectById(task.subjectId);
     DateTime when = task.reminderDate;
     final DateTime now = DateTime.now();
@@ -1312,18 +1359,13 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
       when = task.dueAt;
     }
     if (!when.isAfter(now)) return;
-    final String customMessage = task.reminderMessage?.trim() ?? '';
-    final String body = customMessage.isNotEmpty
-        ? customMessage
-        : _settings.buildReminderMessage(
-            taskTitle: task.title,
-            subjectName: subject?.name ?? 'Materia',
-          );
+    final String body = _settings.buildReminderMessage(
+      taskTitle: task.title,
+      subjectName: subject?.name ?? 'Materia',
+    );
     final bool alreadyCat = body.toLowerCase().contains('miau');
     final String catBody = alreadyCat ? body : '¡Miauuu humano! $body';
-    final String title = task.alarmEnabled
-        ? '¡Miauuu! Es hora de: ${task.title}'
-        : 'El gato te recuerda 🐱';
+    const String title = 'El gato te recuerda 🐱';
     final String reminderBody =
         '$catBody · vence a las ${AppDateUtils.formatTime(task.dueAt)}';
     await _notifications.scheduleTaskReminder(
@@ -1333,23 +1375,6 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
       dateTime: when,
       payload: _alertPayload(task, title, reminderBody),
     );
-
-    final Duration untilDue = task.dueAt.difference(when);
-    if (task.alarmEnabled &&
-        task.dueAt.isAfter(now) &&
-        untilDue.inMinutes >= 15) {
-      final String followUpTitle = '¡Miauuu! Último aviso: ${task.title}';
-      final String followUpBody =
-          '¡Miauuu humano! La entrega vence a las '
-          '${AppDateUtils.formatTime(task.dueAt)}. ¡Tú puedes! 🐾';
-      await _notifications.scheduleTaskReminder(
-        id: _followUpReminderId(task.notificationId),
-        title: followUpTitle,
-        body: followUpBody,
-        dateTime: task.dueAt,
-        payload: _alertPayload(task, followUpTitle, followUpBody),
-      );
-    }
   }
 
   String _alertPayload(AcademicTask task, String title, String body) =>

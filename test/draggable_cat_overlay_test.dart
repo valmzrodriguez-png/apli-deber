@@ -90,4 +90,39 @@ void main() {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('aplideber_cat_position_v1'), isNotNull);
   });
+
+  testWidgets('el gato alterna la burbuja sin borrar su mensaje', (
+    WidgetTester tester,
+  ) async {
+    final ActivityController activity = ActivityController(
+      notificationService: _SilentNotifications(),
+      homeWidgetService: _SilentHomeWidget(),
+    );
+    await activity.initialize();
+    final CatPositionController positions = CatPositionController();
+    await positions.initialize();
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: <ChangeNotifierProvider<ChangeNotifier>>[
+          ChangeNotifierProvider<ActivityController>.value(value: activity),
+          ChangeNotifierProvider<CatPositionController>.value(
+            value: positions,
+          ),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(body: Stack(children: <Widget>[DraggableCatOverlay()])),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('¡Miau!'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Mascota de ApliDeber'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('¡Miau!'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('Mascota de ApliDeber'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('¡Miau!'), findsOneWidget);
+  });
 }

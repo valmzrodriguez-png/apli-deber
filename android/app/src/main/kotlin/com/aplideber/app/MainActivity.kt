@@ -3,15 +3,18 @@ package com.aplideber.app
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.os.Bundle
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.AlarmClock
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
@@ -97,6 +100,116 @@ class MainActivity : FlutterActivity() {
           else -> result.notImplemented()
         }
       }
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SYSTEM_ALARM_CHANNEL)
+      .setMethodCallHandler { call, result ->
+        when (call.method) {
+          "open" -> openSystemAlarm(call, result)
+          else -> result.notImplemented()
+        }
+      }
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AlarmScheduler.CHANNEL)
+      .setMethodCallHandler { call, result ->
+        when (call.method) {
+          "schedule" -> {
+            val args = Bundle().apply {
+              putInt(AlarmScheduler.EXTRA_ID, call.argument<Int>("alarmId") ?: 0)
+              putLong(AlarmScheduler.EXTRA_TRIGGER_AT, call.argument<Long>("triggerAtMillis") ?: 0L)
+              putString(AlarmScheduler.EXTRA_TITLE, call.argument<String>("title"))
+              putString(AlarmScheduler.EXTRA_BODY, call.argument<String>("body"))
+              putString(AlarmScheduler.EXTRA_PAYLOAD, call.argument<String>("payload"))
+              putBoolean(AlarmScheduler.EXTRA_SOUND, call.argument<Boolean>("sound") ?: true)
+              putBoolean(
+                AlarmScheduler.EXTRA_VIBRATION,
+                call.argument<Boolean>("vibration") ?: true,
+              )
+              putString(AlarmScheduler.EXTRA_TONE, call.argument<String>("tone") ?: "alarma")
+              putString(AlarmScheduler.EXTRA_PATH, call.argument<String>("path"))
+              putLongArray(
+                AlarmScheduler.EXTRA_PATTERN,
+                (call.argument<List<Int>>("pattern") ?: emptyList())
+                  .map { it.toLong() }
+                  .toLongArray(),
+              )
+            }
+            AlarmScheduler.schedule(applicationContext, args)
+            result.success(null)
+          }
+          "cancel" -> {
+            AlarmScheduler.cancel(
+              applicationContext,
+              call.argument<Int>("alarmId") ?: 0,
+            )
+            result.success(null)
+          }
+          "cancelAll" -> {
+            AlarmScheduler.cancelAll(
+              applicationContext,
+              call.argument<List<Int>>("alarmIds") ?: emptyList(),
+            )
+            result.success(null)
+          }
+          "stop" -> {
+            AlarmScheduler.stopRingtone(applicationContext)
+            result.success(null)
+          }
+          else -> result.notImplemented()
+        }
+      }
+  }
+
+  private fun openSystemAlarm(call: MethodCall, result: MethodChannel.Result) {
+    val hour = call.argument<Int>("hour")
+    val minute = call.argument<Int>("minute")
+    if (hour == null || minute == null || hour !in 0..23 || minute !in 0..59) {
+      result.error("INVALID_TIME", "La hora de la tarea no es válida.", null)
+      return
+    }
+    val label =
+      call.argument<String>("label")
+        ?.trim()
+        ?.take(120)
+        ?.ifBlank { "Tarea de ApliDeber" }
+        ?: "Tarea de ApliDeber"
+    val intent =
+      Intent(AlarmClock.ACTION_SET_ALARM).apply {
+        putExtra(AlarmClock.EXTRA_HOUR, hour)
+        putExtra(AlarmClock.EXTRA_MINUTES, minute)
+        putExtra(AlarmClock.EXTRA_MESSAGE, label)
+        putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+    if (intent.resolveActivity(packageManager) == null) {
+      openSystemAlarmList(result)
+      return
+    }
+    try {
+      startActivity(intent)
+      result.success(mapOf("status" to "opened"))
+    } catch (error: Exception) {
+      android.util.Log.e(TAG, "No se pudo abrir la app de Reloj", error)
+      openSystemAlarmList(result)
+    }
+  }
+
+  private fun openSystemAlarmList(result: MethodChannel.Result) {
+    val intent =
+      Intent(AlarmClock.ACTION_SHOW_ALARMS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+    if (intent.resolveActivity(packageManager) != null) {
+      try {
+        startActivity(intent)
+        result.success(mapOf("status" to "openedList"))
+        return
+      } catch (error: Exception) {
+        android.util.Log.e(TAG, "No se pudo abrir la lista de alarmas", error)
+      }
+    }
+    result.error(
+      "NO_CLOCK_APP",
+      "No hay una app de Reloj compatible. Crea la alarma manualmente.",
+      null,
+    )
   }
 
   private fun getVibrator(): Vibrator? =
@@ -139,6 +252,7 @@ class MainActivity : FlutterActivity() {
   companion object {
     private const val TAG = "AlarmAlert"
     private const val CHANNEL = "com.aplideber.app/alarm_alert"
+    private const val SYSTEM_ALARM_CHANNEL = "com.aplideber.app/system_alarm"
     private val DEFAULT_PATTERN = listOf(0L, 450L, 200L, 450L, 200L, 900L)
   }
 }

@@ -47,11 +47,13 @@ También puedes compilar con valores por defecto:
 
 ```powershell
 flutter run `
-  --dart-define=APLIDEBER_API_URL=https://tu-servidor.com `
+  --dart-define=APLIDEBER_API_URL=https://aplideber-grupos.valmzrodriguez.workers.dev `
   --dart-define=APLIDEBER_API_KEY=una-clave-larga
 ```
 
-La configuración guardada desde la app tiene prioridad sobre esos valores.
+La app ya usa `https://aplideber-grupos.valmzrodriguez.workers.dev` como valor
+por defecto. La configuración guardada desde la app tiene prioridad, pero las
+URLs de ese Worker se normalizan automáticamente.
 
 ## Funcionamiento
 
@@ -74,10 +76,10 @@ La configuración guardada desde la app tiene prioridad sobre esos valores.
    `403`. Se admite el parche `{ "memberId": "...", "actorId": "...",
    "catName": "...", "catStyleId": "..." }` y también el miembro completo
    usado antes. Ninguna de las dos formas reemplaza `catComments`.
-7. Para enviar mensajes o comentar en el gato de otro miembro hay que
-   pertenecer al grupo y estar presente (heartbeat vigente). Un remitente o
-   autor ausente recibe `403`; un gato cuyo dueño ya no esté recibe `404`.
-   Tampoco se permite suplantar al dueño en sus comentarios.
+7. Para enviar mensajes hay que pertenecer al grupo y estar presente
+   (heartbeat vigente). Los comentarios solo se pueden publicar en el propio
+   gato. Un remitente o autor ausente recibe `403`; un gato cuyo dueño ya no
+   esté recibe `404`. Comentar el gato de otro miembro también recibe `403`.
 8. Los mensajes pueden llevar `isCat: true` para permitir respuestas
    temáticas de gatitos en el chat; si no se envía, vale `false`.
  9. La app consulta un snapshot cada 15–30 segundos y aplica los cambios de
@@ -93,8 +95,8 @@ La configuración guardada desde la app tiene prioridad sobre esos valores.
 3. En el dispositivo B confirma que la tarea sigue visible, aparece pendiente
    para B y el avance indica `1 de 2 miembros`.
 4. Envía un mensaje desde A y confirma que B ve el texto, el nombre y la hora.
-5. Cambia el nombre/color del gato en A, comenta desde B y confirma que ambos
-   ven el gato actualizado y el comentario con el nombre de su autor.
+5. Cambia el nombre/color del gato en A, comenta A su propio gato y confirma
+   que ambos ven el gato actualizado y el comentario con el nombre de su autor.
 
 ## Endpoints
 
@@ -114,7 +116,15 @@ La configuración guardada desde la app tiene prioridad sobre esos valores.
   opcional.
 - `POST /groups/:code/cats/:memberId/comments` — body
   `{ "comment": ..., "actorId": ... }`; el autor se toma del `actorId`, debe
-  pertenecer al grupo y el dueño debe seguir en el grupo.
+  coincidir con `:memberId`, pertenecer al grupo y el dueño debe seguir en el
+  grupo.
 
 Todas las rutas de grupos aceptan `Authorization: Bearer <APLIDEBER_API_KEY>`
-cuando la variable de entorno está definida.
+cuando la variable de entorno está definida. En Cloudflare, el Worker acepta
+el secret `APLIDEBER_API_KEY` y, por compatibilidad con despliegues anteriores,
+también `API_KEY`. Configura el mismo valor en todos los dispositivos:
+
+```powershell
+npx wrangler secret put APLIDEBER_API_KEY --name aplideber-group-sync
+npx wrangler deploy
+```

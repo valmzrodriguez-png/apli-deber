@@ -69,6 +69,8 @@ class _FakeSyncService extends GroupSyncService {
           lastSeen: member.lastSeen,
           catName: member.catName,
           catStyleId: member.catStyleId,
+          catColor: member.catColor,
+          catMessage: member.catMessage,
         ) ??
         member;
     return GroupSnapshot(
@@ -98,6 +100,18 @@ class _FakeSyncService extends GroupSyncService {
       memberTtlSeconds: 180,
       messages: List<GroupChatMessage>.from(backend.messages),
     );
+  }
+
+  @override
+  Future<List<GroupChatMessage>> fetchChat(String groupCode) async {
+    if (backend.fail) {
+      throw const GroupSyncException('Sin conexión de prueba.');
+    }
+    return List<GroupChatMessage>.from(backend.messages)
+      ..sort(
+        (GroupChatMessage a, GroupChatMessage b) =>
+            a.createdAt.compareTo(b.createdAt),
+      );
   }
 
   @override
@@ -635,21 +649,27 @@ void main() {
     );
     await deviceB.setSession(beto);
     await deviceB.completeOnboarding(<Subject>[math]);
-    await deviceB.addCatComment(ana.id, 'Qué lindo Misu');
+    await deviceB.addCatComment(beto.id, 'Listo para estudiar');
+    await deviceB.addCatComment(ana.id, 'No debería publicarse');
     await deviceB.refreshGroup();
 
-    final GroupMember anaCat = deviceB.groupMemberProfiles.firstWhere(
-      (GroupMember member) => member.id == ana.id,
+    final GroupMember betoCat = deviceB.groupMemberProfiles.firstWhere(
+      (GroupMember member) => member.id == beto.id,
     );
-    expect(anaCat.displayCatName, 'Misu');
-    expect(anaCat.catStyle, CatColorStyle.orange);
-    expect(anaCat.catComments.single.text, 'Qué lindo Misu');
-    expect(anaCat.catComments.single.memberName, 'Beto');
+    expect(betoCat.catComments, hasLength(1));
+    expect(betoCat.catComments.single.text, 'Listo para estudiar');
+    expect(betoCat.catComments.single.memberName, 'Beto');
 
     await deviceA.refreshGroup();
+    final GroupMember betoCatOnFirstDevice = deviceA.groupMemberProfiles
+        .firstWhere((GroupMember member) => member.id == beto.id);
+    expect(betoCatOnFirstDevice.catComments.single.text, 'Listo para estudiar');
+
     final GroupMember anaCatOnFirstDevice = deviceA.groupMemberProfiles
         .firstWhere((GroupMember member) => member.id == ana.id);
-    expect(anaCatOnFirstDevice.catComments.single.text, 'Qué lindo Misu');
+    expect(anaCatOnFirstDevice.displayCatName, 'Misu');
+    expect(anaCatOnFirstDevice.catStyle, CatColorStyle.orange);
+    expect(anaCatOnFirstDevice.catComments, isEmpty);
     deviceB.dispose();
     deviceA.dispose();
     await backend.close();

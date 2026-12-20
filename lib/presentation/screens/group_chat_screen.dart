@@ -43,7 +43,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     super.dispose();
   }
 
-  bool get _active => mounted && context.mounted;
+  bool get _active => mounted;
 
   bool _isBuildFrame() {
     final SchedulerPhase phase = WidgetsBinding.instance.schedulerPhase;
@@ -80,9 +80,10 @@ class _GroupChatScreenState extends State<GroupChatScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed || !_active) return;
+    final ActivityController controller = context.read<ActivityController>();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_active) return;
-      unawaited(context.read<ActivityController>().refreshGroup());
+      unawaited(controller.refreshGroup());
     });
   }
 
@@ -132,14 +133,14 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     name: '${cat.displayCatName} · gato de ${cat.displayName}',
   );
 
-  Future<void> _send(
+  Future<bool> _send(
     String rawText, {
     bool clearInput = false,
     bool isCat = false,
     GroupMember? speaker,
   }) async {
     final String text = rawText.trim();
-    if (text.isEmpty || _sending || !_active) return;
+    if (text.isEmpty || _sending || !_active) return false;
     final ActivityController controller = context.read<ActivityController>();
     if (clearInput) {
       _messageController.clear();
@@ -152,9 +153,13 @@ class _GroupChatScreenState extends State<GroupChatScreen>
         isCat: isCat,
         speaker: speaker,
       );
-      if (!_active) return;
+      if (!_active) return false;
       final String? error = controller.groupSyncError;
-      if (error != null) _showMessage(error);
+      if (error != null) {
+        _showMessage(error);
+        return false;
+      }
+      return true;
     } finally {
       _safeSetState(() => _sending = false);
     }
@@ -170,8 +175,8 @@ class _GroupChatScreenState extends State<GroupChatScreen>
       _showMessage('Espera a que aparezca un gato en el grupo.');
       return;
     }
-    await _send(prompt);
-    if (!_active) return;
+    final bool sent = await _send(prompt);
+    if (!sent || !_active) return;
     await _send(
       _catReply(cat, prompt),
       isCat: true,
@@ -195,9 +200,10 @@ class _GroupChatScreenState extends State<GroupChatScreen>
 
   Future<void> _openGroup() async {
     if (!_active) return;
-    await Navigator.of(
-      context,
-    ).push<void>(MaterialPageRoute<void>(builder: (_) => const GroupScreen()));
+    final NavigatorState navigator = Navigator.of(context);
+    await navigator.push<void>(
+      MaterialPageRoute<void>(builder: (_) => const GroupScreen()),
+    );
   }
 
   Widget _buildMessage(
@@ -250,7 +256,9 @@ class _GroupChatScreenState extends State<GroupChatScreen>
                 height: 30,
                 child: CustomPaint(
                   painter: CatMascotPainter(
-                    style: speaker?.catStyle ?? CatColorStyle.black,
+                    style: message.catColor.isNotEmpty
+                        ? CatColorStyleInfo.fromId(message.catColor)
+                        : (speaker?.catStyle ?? CatColorStyle.black),
                     isDark: theme.brightness == Brightness.dark,
                     happy: true,
                   ),

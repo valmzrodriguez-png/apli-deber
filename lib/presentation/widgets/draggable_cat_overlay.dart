@@ -11,7 +11,8 @@ import 'cat_mascot_widget.dart';
 class DraggableCatOverlay extends StatelessWidget {
   const DraggableCatOverlay({super.key});
 
-  static const double _boxSize = 76;
+  static const double _boxWidth = 220;
+  static const double _boxHeight = 220;
 
   @override
   Widget build(BuildContext context) {
@@ -25,12 +26,12 @@ class DraggableCatOverlay extends StatelessWidget {
           final double minLeft = safeArea.left;
           final double maxLeft = math.max(
             minLeft,
-            constraints.maxWidth - safeArea.right - _boxSize,
+            constraints.maxWidth - safeArea.right - _boxWidth,
           );
           final double minTop = safeArea.top + kToolbarHeight + 4;
           final double maxTop = math.max(
             minTop,
-            constraints.maxHeight - safeArea.bottom - _boxSize,
+            constraints.maxHeight - safeArea.bottom - _boxHeight,
           );
           final double left = _lerp(minLeft, maxLeft, position.x);
           final double top = _lerp(minTop, maxTop, position.y);
@@ -63,14 +64,13 @@ class DraggableCatOverlay extends StatelessWidget {
                   onPanEnd: (_) => unawaited(controller.persist()),
                   onPanCancel: () => unawaited(controller.persist()),
                     child: const SizedBox(
-                      width: _boxSize,
-                      height: _boxSize,
+                      width: _boxWidth,
+                      height: _boxHeight,
                       child: CatMascotWidget(
-                      docked: true,
-                      margin: EdgeInsets.zero,
-                      showBubble: false,
+                        docked: true,
+                        margin: EdgeInsets.zero,
+                      ),
                     ),
-                  ),
                 ),
               ),
             ],

@@ -10,6 +10,7 @@ import '../../data/models/subject.dart';
 import '../controllers/activity_controller.dart';
 import '../controllers/auth_controller.dart';
 import '../../services/notification_service.dart';
+import '../../services/system_alarm_service.dart';
 import '../controllers/settings_controller.dart';
 import '../widgets/empty_state.dart';
 
@@ -50,7 +51,6 @@ class _AddEditTaskScreenState extends State<AddEditTaskScreen> {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   late final TextEditingController _titleController;
   late final TextEditingController _descriptionController;
-  late final TextEditingController _reminderMessageController;
   late DateTime _dueDate;
   late TimeOfDay _dueTime;
   late int _reminderMinutes;
@@ -80,9 +80,6 @@ class _AddEditTaskScreenState extends State<AddEditTaskScreen> {
     _descriptionController = TextEditingController(
       text: task?.description ?? '',
     );
-    _reminderMessageController = TextEditingController(
-      text: task?.reminderMessage ?? '',
-    );
     _scope = task?.scope ?? widget.initialScope;
     _isImportant = task?.isImportant ?? false;
     _alarmEnabled = task?.alarmEnabled ?? false;
@@ -99,7 +96,6 @@ class _AddEditTaskScreenState extends State<AddEditTaskScreen> {
   void dispose() {
     _titleController.dispose();
     _descriptionController.dispose();
-    _reminderMessageController.dispose();
     super.dispose();
   }
 
@@ -300,17 +296,6 @@ class _AddEditTaskScreenState extends State<AddEditTaskScreen> {
               },
             ),
             const SizedBox(height: 14),
-            TextFormField(
-              controller: _reminderMessageController,
-              maxLines: 2,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
-                labelText: 'Mensaje del recordatorio (opcional)',
-                hintText: 'Ej. No olvides subir el taller antes de la clase',
-                prefixIcon: Icon(Icons.message_rounded),
-              ),
-            ),
-            const SizedBox(height: 10),
             Container(
               decoration: BoxDecoration(
                 color: theme.colorScheme.surface,
@@ -345,7 +330,8 @@ class _AddEditTaskScreenState extends State<AddEditTaskScreen> {
                         : null,
                     title: const Text('Alarma activa'),
                     subtitle: const Text(
-                      'Programa una alerta con prioridad alta para esta tarea.',
+                      'Abre la app de Reloj del teléfono para crear la alarma '
+                      'con la hora y el nombre de esta tarea.',
                     ),
                     secondary: const Icon(Icons.alarm_rounded),
                   ),
@@ -369,8 +355,11 @@ class _AddEditTaskScreenState extends State<AddEditTaskScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Programaremos una notificación local para recordarte esta tarea. '
-                      'En Android necesitas permitir notificaciones y alarmas exactas.',
+                      _alarmEnabled
+                          ? 'Al guardar, ApliDeber abrirá la app de Reloj del teléfono '
+                              'con la hora y el nombre de la tarea. Confirma la alarma allí.'
+                          : 'Programaremos una notificación local para recordarte esta tarea. '
+                              'En Android necesitas permitir notificaciones y alarmas exactas.',
                       style: TextStyle(
                         fontSize: 12,
                         height: 1.35,
@@ -464,15 +453,18 @@ class _AddEditTaskScreenState extends State<AddEditTaskScreen> {
       return;
     }
 
-    final SchedulePermissionStatus permissionStatus =
-        await NotificationService.instance.requestPermissionsAndCheck();
-    if (permissionStatus != SchedulePermissionStatus.ok && mounted) {
-      await showSchedulePermissionDialog(
-        context,
-        status: permissionStatus,
-        onOpenSettings: () =>
-            NotificationService.instance.openSystemSettings(permissionStatus),
-      );
+    if (!_alarmEnabled) {
+      final SchedulePermissionStatus permissionStatus =
+          await NotificationService.instance.requestPermissionsAndCheck();
+      if (permissionStatus != SchedulePermissionStatus.ok && mounted) {
+        await showSchedulePermissionDialog(
+          context,
+          status: permissionStatus,
+          onOpenSettings: () => NotificationService.instance.openSystemSettings(
+            permissionStatus,
+          ),
+        );
+      }
     }
     if (!mounted) return;
 
@@ -480,60 +472,59 @@ class _AddEditTaskScreenState extends State<AddEditTaskScreen> {
     final ActivityController controller = context.read<ActivityController>();
     final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
     final NavigatorState navigator = Navigator.of(context);
-    final String reminderMessage = _reminderMessageController.text.trim();
 
     try {
+      final AcademicTask savedTask;
       if (existing == null) {
-        await controller.addTask(
-          AcademicTask(
-            id: controller.newId(),
-            title: _titleController.text.trim(),
-            description: _descriptionController.text.trim(),
-            subjectId: subjectId,
-            dueAt: dueAt,
-            isCompleted: false,
-            completedAt: null,
-            reminderMinutesBefore: _reminderMinutes,
-            notificationId: controller.newNotificationId(),
-            createdAt: DateTime.now(),
-            scope: _scope,
-            ownerId: user?.id ?? '',
-            ownerName: user?.displayName ?? 'Yo',
-            groupId: _scope == TaskScope.group ? user?.groupCode : null,
-            isImportant: _isImportant,
-            alarmEnabled: _alarmEnabled,
-            reminderMessage: reminderMessage.isEmpty ? null : reminderMessage,
-          ),
+        savedTask = AcademicTask(
+          id: controller.newId(),
+          title: _titleController.text.trim(),
+          description: _descriptionController.text.trim(),
+          subjectId: subjectId,
+          dueAt: dueAt,
+          isCompleted: false,
+          completedAt: null,
+          reminderMinutesBefore: _reminderMinutes,
+          notificationId: controller.newNotificationId(),
+          createdAt: DateTime.now(),
+          scope: _scope,
+          ownerId: user?.id ?? '',
+          ownerName: user?.displayName ?? 'Yo',
+          groupId: _scope == TaskScope.group ? user?.groupCode : null,
+          isImportant: _isImportant,
+          alarmEnabled: _alarmEnabled,
         );
+        await controller.addTask(savedTask);
       } else {
-        await controller.updateTask(
-          existing.copyWith(
-            title: _titleController.text.trim(),
-            description: _descriptionController.text.trim(),
-            subjectId: subjectId,
-            dueAt: dueAt,
-            reminderMinutesBefore: _reminderMinutes,
-            scope: _scope,
-            groupId: _scope == TaskScope.group ? user?.groupCode : null,
-            clearGroupId: _scope != TaskScope.group,
-            isImportant: _isImportant,
-            alarmEnabled: _alarmEnabled,
-            reminderMessage: reminderMessage.isEmpty ? null : reminderMessage,
-            clearReminderMessage: reminderMessage.isEmpty,
-          ),
+        savedTask = existing.copyWith(
+          title: _titleController.text.trim(),
+          description: _descriptionController.text.trim(),
+          subjectId: subjectId,
+          dueAt: dueAt,
+          reminderMinutesBefore: _reminderMinutes,
+          scope: _scope,
+          groupId: _scope == TaskScope.group ? user?.groupCode : null,
+          clearGroupId: _scope != TaskScope.group,
+          isImportant: _isImportant,
+          alarmEnabled: _alarmEnabled,
         );
+        await controller.updateTask(savedTask);
+      }
+      if (!mounted) return;
+      SystemAlarmResult? alarmResult;
+      if (_alarmEnabled) {
+        alarmResult = await controller.openSystemAlarmFor(savedTask);
       }
       if (!mounted) return;
       navigator.pop();
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            existing == null
-                ? 'Tarea creada y recordatorio programado.'
-                : 'Tarea actualizada.',
-          ),
-        ),
-      );
+      final String message = switch (alarmResult?.didOpen) {
+        null => existing == null
+            ? 'Tarea creada y recordatorio programado.'
+            : 'Tarea actualizada.',
+        true => 'Tarea guardada. Confirma la alarma en Reloj.',
+        false => alarmResult!.message,
+      };
+      messenger.showSnackBar(SnackBar(content: Text(message)));
     } catch (_) {
       if (!mounted) return;
       setState(() => _saving = false);

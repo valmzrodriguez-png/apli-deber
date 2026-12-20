@@ -44,7 +44,6 @@ class AcademicTask {
     this.groupId,
     this.isImportant = false,
     this.alarmEnabled = false,
-    this.reminderMessage,
     this.completedBy = const <String>[],
   });
 
@@ -64,7 +63,6 @@ class AcademicTask {
   final String? groupId;
   final bool isImportant;
   final bool alarmEnabled;
-  final String? reminderMessage;
   final List<String> completedBy;
 
   bool get isGroup => scope == TaskScope.group;
@@ -99,7 +97,6 @@ class AcademicTask {
       'groupId': groupId,
       'isImportant': isImportant,
       'alarmEnabled': alarmEnabled,
-      'reminderMessage': reminderMessage,
       'completedBy': completedBy,
     };
   }
@@ -130,7 +127,6 @@ class AcademicTask {
       groupId: json['groupId'] as String?,
       isImportant: json['isImportant'] as bool? ?? false,
       alarmEnabled: json['alarmEnabled'] as bool? ?? false,
-      reminderMessage: json['reminderMessage'] as String?,
       completedBy: rawCompletedBy
           .map((dynamic item) => item.toString().trim())
           .where((String id) => id.isNotEmpty)
@@ -155,8 +151,6 @@ class AcademicTask {
     bool clearGroupId = false,
     bool? isImportant,
     bool? alarmEnabled,
-    String? reminderMessage,
-    bool clearReminderMessage = false,
     List<String>? completedBy,
   }) {
     return AcademicTask(
@@ -177,10 +171,7 @@ class AcademicTask {
       groupId: clearGroupId ? null : (groupId ?? this.groupId),
       isImportant: isImportant ?? this.isImportant,
       alarmEnabled: alarmEnabled ?? this.alarmEnabled,
-        reminderMessage: clearReminderMessage
-            ? null
-            : (reminderMessage ?? this.reminderMessage),
-        completedBy: completedBy ?? this.completedBy,
+      completedBy: completedBy ?? this.completedBy,
     );
   }
 }

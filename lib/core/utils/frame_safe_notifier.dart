@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -10,9 +12,7 @@ mixin FrameSafeNotifier on ChangeNotifier {
     if (_frameSafeDisposed) return;
 
     final SchedulerBinding binding = SchedulerBinding.instance;
-    final SchedulerPhase phase = binding.schedulerPhase;
-    if (phase == SchedulerPhase.idle ||
-        phase == SchedulerPhase.postFrameCallbacks) {
+    if (binding.schedulerPhase == SchedulerPhase.idle) {
       _notifyNow();
       return;
     }
@@ -21,7 +21,11 @@ mixin FrameSafeNotifier on ChangeNotifier {
     _frameSafeNotificationPending = true;
     binding.addPostFrameCallback((_) {
       _frameSafeNotificationPending = false;
-      _notifyNow();
+      if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.idle) {
+        _notifyNow();
+      } else {
+        unawaited(Future<void>.microtask(_notifyNow));
+      }
     });
   }
 

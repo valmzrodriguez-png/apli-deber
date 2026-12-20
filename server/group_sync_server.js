@@ -626,6 +626,12 @@ async function handleCatCommentPost(req, res, group, ownerId, actorId) {
     });
     return;
   }
+  if (comment.memberId !== ownerId) {
+    send(res, 403, {
+      error: 'Solo el dueño del gato puede cambiar su comentario.',
+    });
+    return;
+  }
   owner.catComments = [...(owner.catComments || []), comment].slice(-50);
   group.updatedAt = comment.createdAt;
   group.revision += 1;

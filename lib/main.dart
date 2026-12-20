@@ -31,28 +31,14 @@ Future<void> main() async {
   await controller.setSettings(settings.settings);
   await NotificationService.instance.consumeLaunchResponse();
 
-  auth.addListener(() {
-    scheduleMicrotask(() async {
-      try {
-        await controller.setSession(auth.user);
-        await settings.setSession(auth.user);
-        await study.setSession(auth.user);
-      } catch (error, stackTrace) {
-        debugPrint('No se pudo actualizar la sesión: $error');
-        debugPrint('$stackTrace');
-      }
-    });
-  });
-  settings.addListener(() {
-    scheduleMicrotask(() async {
-      try {
-        await controller.setSettings(settings.settings);
-      } catch (error, stackTrace) {
-        debugPrint('No se pudo aplicar la configuración: $error');
-        debugPrint('$stackTrace');
-      }
-    });
-  });
+  final _SessionCoordinator sessions = _SessionCoordinator(
+    auth: auth,
+    settings: settings,
+    study: study,
+    activity: controller,
+  );
+  auth.addListener(sessions.requestAuth);
+  settings.addListener(sessions.requestSettings);
 
   runApp(
     MultiProvider(

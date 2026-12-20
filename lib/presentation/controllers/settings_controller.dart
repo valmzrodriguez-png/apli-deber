@@ -114,10 +114,6 @@ class SettingsController extends ChangeNotifier with FrameSafeNotifier {
     await update(_settings.copyWith(catName: name));
   }
 
-  Future<void> setCatCommentsEnabled(bool value) async {
-    await update(_settings.copyWith(catCommentsEnabled: value));
-  }
-
   static List<int> get widgetColors => AppConstants.subjectColors;
 
   static List<String> get notificationTones => AppSettings.notificationTones;

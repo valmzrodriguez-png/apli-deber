@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -26,6 +27,8 @@ class NotificationService {
 
   static final NotificationService instance = NotificationService();
 
+  static const String _nativeAlarmIdsKey = 'aplideber_native_alarm_ids_v1';
+
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   final ValueNotifier<AlarmAlert?> alertNotifier =
@@ -34,6 +37,7 @@ class NotificationService {
   bool _initialized = false;
   bool _permissionsRequested = false;
   bool _timezoneResolved = false;
+  final Set<int> _nativeAlarmIds = <int>{};
 
   bool playSound = true;
   bool vibrationEnabled = true;
@@ -83,6 +87,36 @@ class NotificationService {
     } catch (error) {
       debugPrint('No se pudo inicializar las notificaciones: $error');
     }
+    await _loadNativeAlarmIds();
+  }
+
+  Future<void> _loadNativeAlarmIds() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final List<String> stored =
+          prefs.getStringList(_nativeAlarmIdsKey) ?? const <String>[];
+      _nativeAlarmIds
+        ..clear()
+        ..addAll(
+          stored.map(int.tryParse).whereType<int>(),
+        );
+    } catch (error) {
+      debugPrint('No se pudo leer la lista de alarmas nativas: $error');
+    }
+  }
+
+  Future<void> _persistNativeAlarmIds() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        _nativeAlarmIdsKey,
+        _nativeAlarmIds.map((int id) => id.toString()).toList(),
+      );
+    } catch (error) {
+      debugPrint('No se pudo guardar la lista de alarmas nativas: $error');
+    }
   }
 
   Future<void> consumeLaunchResponse() async {
@@ -106,6 +140,7 @@ class NotificationService {
       stopAlert();
       return;
     }
+    if (alert.alarm) return;
     alertNotifier.value = alert;
     unawaited(AlarmAlertService.instance.start(alert));
   }
@@ -344,6 +379,10 @@ class NotificationService {
 
   Future<void> cancel(int id) async {
     await initialize();
+    if (_nativeAlarmIds.remove(id)) {
+      await AlarmAlertService.instance.cancelNative(id);
+      await _persistNativeAlarmIds();
+    }
     try {
       await _plugin.cancel(id);
     } catch (error) {
@@ -353,6 +392,11 @@ class NotificationService {
 
   Future<void> cancelAll() async {
     await initialize();
+    if (_nativeAlarmIds.isNotEmpty) {
+      await AlarmAlertService.instance.cancelAllNative(_nativeAlarmIds.toList());
+      _nativeAlarmIds.clear();
+      await _persistNativeAlarmIds();
+    }
     try {
       await _plugin.cancelAll();
     } catch (error) {

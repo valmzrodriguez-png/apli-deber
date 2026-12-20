@@ -18,7 +18,6 @@ class AppSettings {
     this.widgetShowUser = true,
     this.catColorStyle = CatColorStyle.black,
     this.catName = 'Gatito',
-    this.catCommentsEnabled = true,
   });
 
   static const List<String> notificationTones = <String>[
@@ -53,7 +52,6 @@ class AppSettings {
   final bool widgetShowUser;
   final CatColorStyle catColorStyle;
   final String catName;
-  final bool catCommentsEnabled;
 
   bool get soundEnabled => notificationTone != 'silencioso';
 
@@ -82,7 +80,6 @@ class AppSettings {
       widgetShowUser: widgetShowUser,
       catColorStyle: catColorStyle,
       catName: catName.trim().isEmpty ? 'Gatito' : catName.trim(),
-      catCommentsEnabled: catCommentsEnabled,
     );
   }
 
@@ -115,7 +112,6 @@ class AppSettings {
       'widgetShowUser': widgetShowUser,
       'catColorStyle': catColorStyle.id,
       'catName': catName,
-      'catCommentsEnabled': catCommentsEnabled,
     };
   }
 
@@ -140,7 +136,6 @@ class AppSettings {
       widgetShowUser: json['widgetShowUser'] as bool? ?? true,
       catColorStyle: CatColorStyleInfo.fromId(json['catColorStyle'] as String?),
       catName: json['catName'] as String? ?? 'Gatito',
-      catCommentsEnabled: json['catCommentsEnabled'] as bool? ?? true,
     ).sanitized();
   }
 
@@ -160,7 +155,6 @@ class AppSettings {
     bool? widgetShowUser,
     CatColorStyle? catColorStyle,
     String? catName,
-    bool? catCommentsEnabled,
   }) {
     return AppSettings(
       defaultReminderMinutes:
@@ -181,7 +175,6 @@ class AppSettings {
       widgetShowUser: widgetShowUser ?? this.widgetShowUser,
       catColorStyle: catColorStyle ?? this.catColorStyle,
       catName: catName ?? this.catName,
-      catCommentsEnabled: catCommentsEnabled ?? this.catCommentsEnabled,
     );
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:aplideber/data/models/academic_task.dart';
+import 'package:aplideber/data/models/group_chat_message.dart';
 import 'package:aplideber/data/models/group_member.dart';
 import 'package:aplideber/services/group_sync_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -43,6 +44,96 @@ void main() {
     await second.initialize();
     expect(second.baseUrl, 'http://localhost:8080');
     expect(second.apiKey, 'clave');
+  });
+
+  test('usa el servidor de grupos real como valor por defecto', () async {
+    final GroupSyncService service = GroupSyncService(
+      client: MockClient((http.Request request) async {
+        expect(request.url.host, 'aplideber-grupos.valmzrodriguez.workers.dev');
+        expect(request.url.path, '/groups/N5AAH3/sync');
+        return http.Response('{}', 200);
+      }),
+    );
+    await service.initialize();
+
+    expect(service.baseUrl, GroupSyncService.defaultBaseUrl);
+    expect(service.isRemote, isTrue);
+    expect(
+      GroupSyncService.defaultBaseUrl,
+      'https://aplideber-grupos.valmzrodriguez.workers.dev',
+    );
+    expect(GroupSyncService.defaultApiKey, 'grupo2026');
+    expect(service.apiKey, 'grupo2026');
+  });
+
+  test('fetchChat usa /chat y entiende los campos del Worker', () async {
+    final GroupSyncService service = GroupSyncService(
+      baseUrl: 'https://groups.example.com',
+      apiKey: 'secreta',
+      client: MockClient((http.Request request) async {
+        expect(request.method, 'GET');
+        expect(request.url.path, '/groups/WTGDED/chat');
+        expect(request.headers['Authorization'], 'Bearer secreta');
+        return http.Response(
+          jsonEncode(<Map<String, dynamic>>[
+            <String, dynamic>{
+              'id': 'm-1',
+              'senderId': 'ana-id',
+              'senderName': 'Ana',
+              'catColor': 'orange',
+              'isCat': true,
+              'text': 'Hola',
+              'createdAt': '2026-01-01T12:00:00.000Z',
+            },
+          ]),
+          200,
+          headers: <String, String>{'content-type': 'application/json'},
+        );
+      }),
+    );
+    await service.initialize();
+
+    final List<GroupChatMessage> messages = await service.fetchChat('wtgded');
+
+    expect(messages.single.id, 'm-1');
+    expect(messages.single.memberId, 'ana-id');
+    expect(messages.single.memberName, 'Ana');
+    expect(messages.single.senderId, 'ana-id');
+    expect(messages.single.senderName, 'Ana');
+    expect(messages.single.catColor, 'orange');
+    expect(messages.single.isCat, isTrue);
+  });
+
+  test('normaliza URLs guardadas con rutas duplicadas', () async {
+    SharedPreferences.resetStatic();
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'aplideber_group_api_url_v1':
+          'https://aplideber-grupos.valmzrodriguez.workers.dev/groups/',
+    });
+    final GroupSyncService service = GroupSyncService(
+      client: MockClient((http.Request request) async {
+        expect(request.url.path, '/groups/N5AAH3/snapshot');
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'code': 'N5AAH3',
+            'revision': 1,
+            'members': <dynamic>[],
+            'tasks': <dynamic>[],
+            'messages': <dynamic>[],
+          }),
+          200,
+        );
+      }),
+    );
+    await service.initialize();
+
+    expect(service.baseUrl, GroupSyncService.defaultBaseUrl);
+    await service.fetchSnapshot('N5AAH3');
+    final SharedPreferences preferences = await SharedPreferences.getInstance();
+    expect(
+      preferences.getString('aplideber_group_api_url_v1'),
+      GroupSyncService.defaultBaseUrl,
+    );
   });
 
   test('rechaza URLs inválidas', () async {
@@ -144,6 +235,9 @@ void main() {
     expect(sentMember['email'], 'ana@example.com');
     expect(DateTime.tryParse(sentMember['lastSeen'] as String), isNotNull);
     expect(DateTime.tryParse(sentMember['updatedAt'] as String), _fixedDate);
+    expect(sentMember['catColor'], 'black');
+    expect(sentMember['catStyle'], 'Gatito');
+    expect(sentMember['catMessage'], '');
   });
 
   test('un código inexistente devuelve un mensaje controlado', () async {
@@ -196,6 +290,7 @@ void main() {
     );
 
     final GroupSyncService local = GroupSyncService(
+      baseUrl: '',
       client: MockClient((http.Request request) async {
         return http.Response('{}', 200);
       }),
@@ -254,6 +349,7 @@ void main() {
 
   test('el modo local conserva tareas y miembros en el dispositivo', () async {
     final GroupSyncService service = GroupSyncService(
+      baseUrl: '',
       client: MockClient((http.Request request) async {
         fail('El modo local no debe usar HTTP.');
       }),
@@ -278,9 +374,11 @@ void main() {
             jsonDecode(request.body) as Map<String, dynamic>;
         final Map<String, dynamic> body =
             sentBodies[request.url.path] ?? <String, dynamic>{};
-        if (request.url.path.endsWith('/messages')) {
+        if (request.url.path.endsWith('/chat')) {
           return http.Response(
-            jsonEncode(body['message']),
+            request.method == 'GET'
+                ? jsonEncode(<dynamic>[body])
+                : jsonEncode(body),
             200,
             headers: <String, String>{'content-type': 'application/json'},
           );
@@ -311,7 +409,7 @@ void main() {
     final comment = await service.addCatComment(
       'WTGDED',
       ana,
-      'beto-id',
+      'ana-id',
       'Buen trabajo',
       id: 'comment-1',
     );
@@ -331,20 +429,23 @@ void main() {
     expect(message.isCat, isTrue);
     expect(comment.text, 'Buen trabajo');
     expect(member.catName, 'Misu');
-    expect(sentBodies, containsPair('/groups/WTGDED/messages', anything));
+    expect(sentBodies, containsPair('/groups/WTGDED/chat', anything));
     expect(
       sentBodies,
-      containsPair('/groups/WTGDED/cats/beto-id/comments', anything),
+      containsPair('/groups/WTGDED/cats/ana-id/comments', anything),
     );
     expect(sentBodies, containsPair('/groups/WTGDED/members', anything));
 
     final Map<String, dynamic> messageBody =
-        sentBodies['/groups/WTGDED/messages']!;
+        sentBodies['/groups/WTGDED/chat']!;
     final Map<String, dynamic> commentBody =
-        sentBodies['/groups/WTGDED/cats/beto-id/comments']!;
+        sentBodies['/groups/WTGDED/cats/ana-id/comments']!;
     final Map<String, dynamic> memberBody = sentBodies['/groups/WTGDED/members']!;
     expect(messageBody['actorId'], 'ana-id');
-    expect(messageBody['message']['isCat'], isTrue);
+    expect(messageBody['senderId'], 'ana-id');
+    expect(messageBody['senderName'], 'Ana');
+    expect(messageBody['catColor'], isNotEmpty);
+    expect(messageBody['isCat'], isTrue);
     expect(commentBody['actorId'], 'ana-id');
     expect(commentBody['comment']['memberId'], 'ana-id');
     expect(memberBody['memberId'], 'ana-id');
@@ -377,7 +478,7 @@ void main() {
     expect(requestedUri.host, 'localhost');
     expect(requestedUri.port, 8787);
     expect(service.baseUrl, 'https://servidor-antiguo.example.com');
-    expect(service.apiKey, isEmpty);
+    expect(service.apiKey, GroupSyncService.defaultApiKey);
   });
 
   test('distingue errores de gato, permisos y grupo', () async {
@@ -405,7 +506,7 @@ void main() {
     await service.initialize();
 
     await expectLater(
-      service.addCatComment('WTGDED', ana, 'otro-id', 'Hola'),
+      service.addCatComment('WTGDED', ana, 'ana-id', 'Hola'),
       throwsA(
         isA<GroupSyncException>()
             .having(
@@ -430,6 +531,30 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('rechaza comentarios en el gato de otro miembro sin consultar la red', () async {
+    bool requested = false;
+    final GroupSyncService service = GroupSyncService(
+      baseUrl: 'https://groups.example.com',
+      client: MockClient((http.Request request) async {
+        requested = true;
+        return http.Response('{}', 200);
+      }),
+    );
+    await service.initialize();
+
+    await expectLater(
+      service.addCatComment('WTGDED', ana, 'otro-id', 'Hola'),
+      throwsA(
+        isA<GroupSyncException>().having(
+          (GroupSyncException error) => error.reason,
+          'reason',
+          GroupSyncFailure.validation,
+        ),
+      ),
+    );
+    expect(requested, isFalse);
   });
 }
 

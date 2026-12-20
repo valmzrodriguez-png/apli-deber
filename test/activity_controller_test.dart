@@ -8,6 +8,7 @@ import 'package:aplideber/services/alarm_alert_service.dart';
 import 'package:aplideber/services/home_widget_service.dart';
 import 'package:aplideber/services/notification_service.dart';
 import 'package:aplideber/services/storage_service.dart';
+import 'package:aplideber/services/system_alarm_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -50,6 +51,24 @@ class _FakeNotificationService extends NotificationService {
   }
 }
 
+class _FakeSystemAlarmService implements SystemAlarmService {
+  final List<DateTime> times = <DateTime>[];
+  final List<String> labels = <String>[];
+
+  @override
+  Future<SystemAlarmResult> openClockAlarm({
+    required DateTime time,
+    required String label,
+  }) async {
+    times.add(time);
+    labels.add(label);
+    return const SystemAlarmResult(
+      status: SystemAlarmStatus.opened,
+      message: 'Reloj abierto',
+    );
+  }
+}
+
 class _FakeHomeWidgetService extends HomeWidgetService {
   int updates = 0;
 
@@ -68,6 +87,7 @@ void main() {
 
   late _FakeNotificationService notifications;
   late _FakeHomeWidgetService homeWidget;
+  late _FakeSystemAlarmService systemAlarms;
   late ActivityController controller;
 
   const Subject math = Subject(
@@ -113,9 +133,11 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     notifications = _FakeNotificationService();
     homeWidget = _FakeHomeWidgetService();
+    systemAlarms = _FakeSystemAlarmService();
     controller = ActivityController(
       notificationService: notifications,
       homeWidgetService: homeWidget,
+      systemAlarmService: systemAlarms,
     );
     await controller.initialize();
   });
@@ -210,17 +232,16 @@ void main() {
     },
   );
 
-  test('todas las tareas programan recordatorios con aviso audible', () async {
+  test('las alarmas se delegan al Reloj y no programan avisos internos', () async {
     await controller.completeOnboarding(<Subject>[math]);
     final DateTime dueAt = DateTime.now().add(const Duration(days: 1));
-    await controller.addTask(
-      buildTask(
-        id: 'task-alarm',
-        subjectId: math.id,
-        dueAt: dueAt,
-        notificationId: 11,
-      ).copyWith(isImportant: true, alarmEnabled: true),
-    );
+    final AcademicTask alarmTask = buildTask(
+      id: 'task-alarm',
+      subjectId: math.id,
+      dueAt: dueAt,
+      notificationId: 11,
+    ).copyWith(isImportant: true, alarmEnabled: true);
+    await controller.addTask(alarmTask);
     await controller.addTask(
       buildTask(
         id: 'task-normal',
@@ -234,18 +255,20 @@ void main() {
         .map(AlarmAlert.fromPayload)
         .whereType<AlarmAlert>()
         .toList();
-    final AlarmAlert alarm = alerts.firstWhere(
-      (AlarmAlert item) => item.taskId == 'task-alarm',
-    );
+    expect(alerts.any((AlarmAlert item) => item.taskId == 'task-alarm'), isFalse);
     final AlarmAlert normal = alerts.firstWhere(
       (AlarmAlert item) => item.taskId == 'task-normal',
     );
-    expect(alarm.alarm, isTrue);
-    expect(alarm.sound, isTrue);
-    expect(alarm.vibration, isTrue);
     expect(normal.alarm, isFalse);
     expect(normal.sound, isTrue);
     expect(normal.vibration, isTrue);
+
+    final SystemAlarmResult result = await controller.openSystemAlarmFor(
+      alarmTask,
+    );
+    expect(result.didOpen, isTrue);
+    expect(systemAlarms.times, <DateTime>[dueAt]);
+    expect(systemAlarms.labels, <String>['Tarea task-alarm']);
   });
 
   test('calcula progreso por día y por semana', () async {

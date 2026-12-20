@@ -470,15 +470,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   if (value != null) controller.setCatColorStyle(value);
                 },
               ),
-              SwitchListTile.adaptive(
+              const ListTile(
                 contentPadding: EdgeInsets.zero,
-                value: settings.catCommentsEnabled,
-                onChanged: controller.setCatCommentsEnabled,
-                title: const Text('Comentarios del gato'),
-                subtitle: const Text(
-                  'Muestra consejos y recordatorios con la mascota.',
+                title: Text('Comentarios del gato'),
+                subtitle: Text(
+                  'Los consejos y recordatorios de la mascota siempre están visibles.',
                 ),
-                secondary: const Icon(Icons.chat_bubble_outline_rounded),
+                leading: Icon(Icons.chat_bubble_outline_rounded),
               ),
             ],
           ),

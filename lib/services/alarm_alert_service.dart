@@ -96,7 +96,11 @@ class AlarmAlertService {
   static final AlarmAlertService instance = AlarmAlertService._();
 
   static const String channelName = 'com.aplideber.app/alarm_alert';
+  static const String schedulerChannelName = 'com.aplideber.app/alarm_scheduler';
   static const MethodChannel _channel = MethodChannel(channelName);
+  static const MethodChannel _schedulerChannel = MethodChannel(
+    schedulerChannelName,
+  );
   static const List<int> vibrationPattern = <int>[
     0,
     450,
@@ -120,11 +124,66 @@ class AlarmAlertService {
     }
   }
 
+  Future<void> scheduleNative({
+    required int id,
+    required DateTime dateTime,
+    required String title,
+    required String body,
+    required String payload,
+    required bool sound,
+    required bool vibration,
+    required String tone,
+    required String path,
+    required List<int> pattern,
+  }) async {
+    try {
+      await _schedulerChannel.invokeMethod<void>('schedule', <String, Object?>{
+        'alarmId': id,
+        'triggerAtMillis': dateTime.millisecondsSinceEpoch,
+        'title': title,
+        'body': body,
+        'payload': payload,
+        'sound': sound,
+        'vibration': vibration,
+        'tone': tone,
+        'path': path,
+        'pattern': pattern,
+      });
+    } catch (error) {
+      debugPrint('No se pudo programar la alarma nativa: $error');
+    }
+  }
+
+  Future<void> cancelNative(int id) async {
+    try {
+      await _schedulerChannel.invokeMethod<void>('cancel', <String, Object?>{
+        'alarmId': id,
+      });
+    } catch (error) {
+      debugPrint('No se pudo cancelar la alarma nativa: $error');
+    }
+  }
+
+  Future<void> cancelAllNative(List<int> ids) async {
+    try {
+      await _schedulerChannel.invokeMethod<void>('cancelAll', <String, Object?>{
+        'alarmIds': ids,
+      });
+    } catch (error) {
+      debugPrint('No se pudieron cancelar las alarmas nativas: $error');
+    }
+  }
+
   Future<void> stop() async {
     try {
       await _channel.invokeMethod<void>('stop');
     } catch (error) {
       debugPrint('No se pudo detener la alarma: $error');
+    }
+    try {
+      await _schedulerChannel.invokeMethod<void>('stop');
+    } catch (error) {
+      debugPrint('No se pudo detener la alarma en segundo plano: $error');
     }
   }
 

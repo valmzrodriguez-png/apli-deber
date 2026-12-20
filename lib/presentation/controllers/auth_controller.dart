@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/utils/frame_safe_notifier.dart';
+import '../../core/utils/group_code.dart';
 import '../../data/models/app_user.dart';
 import '../../services/storage_service.dart';
 
@@ -121,12 +122,11 @@ class AuthController extends ChangeNotifier with FrameSafeNotifier {
   Future<void> setGroupMode(bool enabled) async {
     final AppUser? current = _user;
     if (current == null) return;
-    final String? code = enabled
-        ? (current.groupCode == null || current.groupCode!.isEmpty
-              ? _generateGroupCode()
-              : current.groupCode)
-        : current.groupCode;
-    _user = current.copyWith(groupCode: code, groupMode: enabled);
+    final String? storedCode = current.groupCode;
+    if (enabled && (storedCode == null || !GroupCode.isValid(storedCode))) {
+      return;
+    }
+    _user = current.copyWith(groupCode: storedCode, groupMode: enabled);
     await _persistCurrentUser();
     _notifySafe();
   }
@@ -135,7 +135,7 @@ class AuthController extends ChangeNotifier with FrameSafeNotifier {
     final AppUser? current = _user;
     if (current == null) return;
     final String normalized = normalizeGroupCode(code);
-    if (normalized.isEmpty) return;
+    if (!GroupCode.isValid(normalized)) return;
     _user = current.copyWith(groupCode: normalized, groupMode: true);
     await _persistCurrentUser();
     _notifySafe();
@@ -172,19 +172,5 @@ class AuthController extends ChangeNotifier with FrameSafeNotifier {
     super.dispose();
   }
 
-  String generateGroupCode() => _generateGroupCode();
-
-  String normalizeGroupCode(String value) =>
-      value.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
-
-  String _generateGroupCode() {
-    const String alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    final String raw = _uuid.v4().replaceAll('-', '').toUpperCase();
-    final StringBuffer buffer = StringBuffer();
-    for (int index = 0; index < 6; index++) {
-      final int code = raw.codeUnitAt(index) % alphabet.length;
-      buffer.write(alphabet[code]);
-    }
-    return buffer.toString();
-  }
+  String normalizeGroupCode(String value) => GroupCode.normalize(value);
 }

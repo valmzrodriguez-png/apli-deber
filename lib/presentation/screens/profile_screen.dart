@@ -168,7 +168,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     contentPadding: EdgeInsets.zero,
                     value: user.groupMode,
                     onChanged: (bool value) async {
-                      await auth.setGroupMode(value);
+                      if (value) {
+                        final String code = _groupController.text.trim();
+                        await auth.joinGroup(
+                          code.isNotEmpty ? code : auth.groupCode ?? '',
+                        );
+                      } else {
+                        await auth.setGroupMode(false);
+                      }
                       if (!mounted) return;
                       _groupController.text = auth.groupCode ?? '';
                     },

@@ -274,9 +274,12 @@ function eventPayload(group) {
 }
 
 function checkAuth(request, env) {
-  const expected = String(env.API_KEY || '').trim();
-  if (!expected) return null;
-  if (request.headers.get('Authorization') === `Bearer ${expected}`) return null;
+  const expectedKeys = [env.APLIDEBER_API_KEY, env.API_KEY]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean);
+  if (expectedKeys.length === 0) return null;
+  const authorization = String(request.headers.get('Authorization') || '').trim();
+  if (expectedKeys.some((key) => authorization === `Bearer ${key}`)) return null;
   return json({ error: 'API key inválida o ausente.' }, 401);
 }
 
@@ -615,6 +618,12 @@ export class GroupRoom {
                   ? 'No puedes suplantar al dueño del gato.'
                   : 'El autor del comentario no pertenece al grupo.',
             },
+            403,
+          );
+        }
+        if (comment.memberId !== itemId) {
+          return json(
+            { error: 'Solo el dueño del gato puede cambiar su comentario.' },
             403,
           );
         }

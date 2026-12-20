@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/utils/app_date_utils.dart';
 import '../../core/utils/dialogs.dart';
+import '../../core/utils/group_code.dart';
 import '../../data/models/academic_task.dart';
 import '../../data/models/app_user.dart';
 import '../../data/models/cat_style.dart';
@@ -42,7 +43,7 @@ class _GroupScreenState extends State<GroupScreen> {
     super.dispose();
   }
 
-  bool get _isActive => mounted && context.mounted;
+  bool get _isActive => mounted;
 
   bool _isBuildFrame() {
     final SchedulerPhase phase = WidgetsBinding.instance.schedulerPhase;
@@ -153,8 +154,9 @@ class _GroupScreenState extends State<GroupScreen> {
   }
 
   Future<void> _openChat({String? catOwnerId}) async {
-    if (!_active) return;
-    await Navigator.of(context).push<void>(
+    if (!_isActive) return;
+    final NavigatorState navigator = Navigator.of(context);
+    await navigator.push<void>(
       MaterialPageRoute<void>(
         builder: (_) => GroupChatScreen(focusCatOwnerId: catOwnerId),
       ),
@@ -260,6 +262,11 @@ class _GroupScreenState extends State<GroupScreen> {
 
   Future<void> _addCatComment(GroupMember member) async {
     final ActivityController activity = context.read<ActivityController>();
+    final String? myId = context.read<AuthController>().user?.id;
+    if (myId == null || myId.trim().toLowerCase() != member.id.trim().toLowerCase()) {
+      _showMessage('Solo puedes cambiar el comentario de tu propio gato.');
+      return;
+    }
     final bool stale =
         member.id.startsWith('name:') ||
         DateTime.now().toUtc().difference(member.lastSeen.toUtc()) >
@@ -273,7 +280,7 @@ class _GroupScreenState extends State<GroupScreen> {
       context: context,
       builder: (BuildContext dialogContext) {
         return AlertDialog(
-          title: Text('Comentar el gato de ${member.displayName}'),
+          title: const Text('Comentario de tu gato'),
           content: TextField(
             controller: commentController,
             maxLength: 300,
@@ -385,11 +392,12 @@ class _GroupScreenState extends State<GroupScreen> {
                         icon: const Icon(Icons.edit_rounded, size: 15),
                         label: const Text('Editar gato'),
                       ),
-                    TextButton.icon(
-                      onPressed: _busy ? null : () => _addCatComment(member),
-                      icon: const Icon(Icons.comment_rounded, size: 15),
-                      label: const Text('Comentar'),
-                    ),
+                    if (isMe)
+                      TextButton.icon(
+                        onPressed: _busy ? null : () => _addCatComment(member),
+                        icon: const Icon(Icons.comment_rounded, size: 15),
+                        label: const Text('Comentar'),
+                      ),
                     TextButton.icon(
                       onPressed: () => _openChat(catOwnerId: member.id),
                       icon: const Icon(Icons.chat_bubble_outline_rounded, size: 15),
@@ -979,7 +987,7 @@ class _GroupScreenState extends State<GroupScreen> {
     final AuthController auth = context.read<AuthController>();
     final ActivityController controller = context.read<ActivityController>();
     final String code = auth.normalizeGroupCode(_codeController.text);
-    if (code.length < 4 || code.length > 12) {
+    if (!GroupCode.isValid(code)) {
       _showMessage('El código debe tener entre 4 y 12 letras o números.');
       return;
     }
@@ -1025,7 +1033,7 @@ class _GroupScreenState extends State<GroupScreen> {
     final String? previousCode = auth.user?.groupCode;
     _safeSetState(() => _busy = true);
     try {
-      final String code = await controller.prepareGroupCreate();
+      final String code = await controller.createGroupCode();
       if (previousCode != null &&
           previousCode.isNotEmpty &&
           previousCode != code) {
@@ -1035,7 +1043,7 @@ class _GroupScreenState extends State<GroupScreen> {
       if (!_isActive) return;
       _codeController.clear();
       _showMessage(
-        'Grupo creado. Comparte el código $code para que se unan desde otros teléfonos.',
+        'Grupo creado. Tu código nuevo es $code. Compártelo para que se unan desde otros teléfonos.',
       );
     } catch (error) {
       if (!_isActive) return;
@@ -1115,7 +1123,7 @@ class _GroupScreenState extends State<GroupScreen> {
                   autocorrect: false,
                   decoration: const InputDecoration(
                     labelText: 'URL del servidor',
-                    hintText: 'https://grupos.ejemplo.com',
+                    hintText: GroupSyncService.defaultBaseUrl,
                     prefixIcon: Icon(Icons.dns_rounded),
                   ),
                 ),
@@ -1125,16 +1133,16 @@ class _GroupScreenState extends State<GroupScreen> {
                   obscureText: true,
                   autocorrect: false,
                   decoration: const InputDecoration(
-                    labelText: 'API key (opcional)',
-                    helperText: 'Se guarda solo en este dispositivo.',
+                    labelText: 'API key del grupo',
+                    helperText: 'Debe coincidir con el secret del Worker.',
                     prefixIcon: Icon(Icons.key_rounded),
                   ),
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Déjala vacía si tu backend no usa APLIDEBER_API_KEY. '
-                  'Si borras la URL, se usa APLIDEBER_API_URL si se compiló; '
-                  'si no hay ninguna, la app vuelve al modo local.',
+                  'El valor de ApliDeber es grupo2026. '
+                  'Si borras la URL, se usa APLIDEBER_API_URL o el servidor '
+                  'de grupos de ApliDeber.',
                   style: TextStyle(
                     fontSize: 11,
                     color: Theme.of(dialogContext).colorScheme.onSurfaceVariant,
