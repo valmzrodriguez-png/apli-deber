@@ -26,6 +26,11 @@ object FocusBlocker {
   private const val KEY_ENDS_AT = "endsAt"
   private const val KEY_PACKAGES = "packages"
   private const val KEY_CAT_NAME = "catName"
+  private const val KEY_WARNINGS = "warnings"
+
+  /** Cada cuántos avisos del gato hay castigo, y cuántos minutos suma. */
+  const val WARNINGS_PER_PENALTY = 3
+  const val PENALTY_MINUTES = 5
 
   fun handle(context: Context, call: MethodCall, result: MethodChannel.Result) {
     when (call.method) {
@@ -52,7 +57,12 @@ object FocusBlocker {
         val packages = call.argument<List<String>>("packages") ?: emptyList()
         val endsAt = call.argument<Number>("endsAt")?.toLong() ?: 0L
         val catName = call.argument<String>("catName") ?: "Gatito"
+        // Sesión nueva: los avisos vuelven a cero. Si solo se actualiza la
+        // sesión en curso (p. ej. la lista de apps), se conservan.
+        val isNewSession = endsAt(context) <= System.currentTimeMillis()
+        val warnings = if (isNewSession) 0 else prefs(context).getInt(KEY_WARNINGS, 0)
         prefs(context).edit()
+          .putInt(KEY_WARNINGS, warnings)
           .putLong(KEY_ENDS_AT, endsAt)
           .putStringSet(KEY_PACKAGES, packages.toSet())
           .putString(KEY_CAT_NAME, catName)
@@ -73,6 +83,7 @@ object FocusBlocker {
         }
         result.success(canBlock)
       }
+      "endsAt" -> result.success(endsAt(context))
       "stop" -> {
         prefs(context).edit().putLong(KEY_ENDS_AT, 0L).commit()
         context.stopService(Intent(context, FocusBlockerService::class.java))
@@ -83,6 +94,20 @@ object FocusBlocker {
   }
 
   fun endsAt(context: Context): Long = prefs(context).getLong(KEY_ENDS_AT, 0L)
+
+  /**
+   * Cuenta un aviso del gato y devuelve cuántos van en la sesión. Cada
+   * [WARNINGS_PER_PENALTY] avisos alarga la sesión [PENALTY_MINUTES] minutos.
+   */
+  fun registerWarning(context: Context): Int {
+    val warnings = prefs(context).getInt(KEY_WARNINGS, 0) + 1
+    val editor = prefs(context).edit().putInt(KEY_WARNINGS, warnings)
+    if (warnings % WARNINGS_PER_PENALTY == 0) {
+      editor.putLong(KEY_ENDS_AT, endsAt(context) + PENALTY_MINUTES * 60_000L)
+    }
+    editor.commit()
+    return warnings
+  }
 
   fun catName(context: Context): String =
     prefs(context).getString(KEY_CAT_NAME, "Gatito") ?: "Gatito"

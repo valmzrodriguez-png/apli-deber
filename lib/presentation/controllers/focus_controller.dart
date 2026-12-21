@@ -84,7 +84,13 @@ class FocusController extends ChangeNotifier {
         .toSet();
     final int? endsAtMs = _preferences!.getInt(_endsAtKey);
     if (endsAtMs != null) {
-      final DateTime end = DateTime.fromMillisecondsSinceEpoch(endsAtMs);
+      DateTime end = DateTime.fromMillisecondsSinceEpoch(endsAtMs);
+      // Con la app cerrada, el gato pudo alargar la sesión.
+      final DateTime? nativeEnd = await _blocker.sessionEndsAt();
+      if (nativeEnd != null && nativeEnd.isAfter(end)) {
+        end = nativeEnd;
+        await _preferences!.setInt(_endsAtKey, end.millisecondsSinceEpoch);
+      }
       if (end.isAfter(DateTime.now())) {
         _endsAt = end;
         final int? startedMs = _preferences!.getInt(_startedAtKey);
@@ -113,7 +119,7 @@ class FocusController extends ChangeNotifier {
       _blockedPackages.remove(packageName);
     }
     await _preferences?.setStringList(_packagesKey, _blockedPackages.toList());
-    if (isActive) await _pushToNative();
+    await resyncBlocker();
     notifyListeners();
   }
 
@@ -161,7 +167,9 @@ class FocusController extends ChangeNotifier {
 
   void _startTicker() {
     _ticker?.cancel();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+    _ticker = Timer.periodic(const Duration(seconds: 1), (Timer timer) async {
+      await _applyPenalties();
+      if (!timer.isActive) return;
       if (isActive) {
         notifyListeners();
       } else {
@@ -170,11 +178,27 @@ class FocusController extends ChangeNotifier {
     });
   }
 
+  /// Recoge los minutos de castigo que el lado nativo sumó a la sesión.
+  Future<void> _applyPenalties() async {
+    final DateTime? current = _endsAt;
+    if (current == null) return;
+    final DateTime? nativeEnd = await _blocker.sessionEndsAt();
+    // La sesión pudo terminar o cambiar mientras se consultaba.
+    if (nativeEnd == null || _endsAt != current) return;
+    // El lado nativo trabaja en milisegundos.
+    if (nativeEnd.millisecondsSinceEpoch <= current.millisecondsSinceEpoch) {
+      return;
+    }
+    _endsAt = nativeEnd;
+    await _preferences?.setInt(_endsAtKey, nativeEnd.millisecondsSinceEpoch);
+  }
+
   Future<FocusPermissions> permissions() => _blocker.permissions();
 
   /// Vuelve a enviar la sesión activa al lado nativo (p. ej. tras conceder
   /// los permisos con el Modo estudio ya encendido) para arrancar el bloqueo.
   Future<void> resyncBlocker() async {
+    await _applyPenalties();
     if (isActive) await _pushToNative();
   }
 

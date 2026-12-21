@@ -124,6 +124,20 @@ class FocusBlockerService {
     }
   }
 
+  /// Fin de la sesión según el lado nativo, que la alarga cuando el gato
+  /// castiga. null si no hay sesión nativa.
+  Future<DateTime?> sessionEndsAt() async {
+    if (!isSupported) return null;
+    try {
+      final int millis = await _channel.invokeMethod<int>('endsAt') ?? 0;
+      return millis > 0 ? DateTime.fromMillisecondsSinceEpoch(millis) : null;
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   Future<void> stop() async {
     if (!isSupported) return;
     try {

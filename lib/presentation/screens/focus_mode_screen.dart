@@ -185,6 +185,12 @@ class _FocusModeScreenState extends State<FocusModeScreen>
               onAppDetails: focus.openAppDetailsSettings,
             ),
             const SizedBox(height: 12),
+            const Text(
+              'Cada 3 avisos del gato por abrir una app bloqueada, tu sesión '
+              'se alarga 5 min.',
+              style: TextStyle(fontSize: 12.5),
+            ),
+            const SizedBox(height: 12),
             Text(
               'Apps bloqueadas (${focus.blockedPackages.length})',
               style: const TextStyle(fontWeight: FontWeight.w700),

@@ -41,6 +41,7 @@ class FocusBlockerService : Service() {
   private val handler = Handler(Looper.getMainLooper())
   private var foregroundPackage = ""
   private var lastQueryAt = 0L
+  private var lastEventAt = 0L
   private var overlay: View? = null
   private var remaining: TextView? = null
 
@@ -54,6 +55,8 @@ class FocusBlockerService : Service() {
       updateForegroundPackage()
       if (FocusBlocker.isBlocked(this@FocusBlockerService, foregroundPackage)) {
         showOverlay()
+        // Se relee: el aviso pudo sumar el castigo a la sesión.
+        val left = FocusBlocker.endsAt(this@FocusBlockerService) - System.currentTimeMillis()
         remaining?.text = "Quedan %d:%02d de estudio".format(left / 60000, (left / 1000) % 60)
       } else {
         hideOverlay()
@@ -91,11 +94,16 @@ class FocusBlockerService : Service() {
     val events = runCatching { usage.queryEvents(lastQueryAt - 2_000, now) }.getOrNull() ?: return
     lastQueryAt = now
     val event = UsageEvents.Event()
-    var latestAt = 0L
+    // Las consultas se solapan: ignora lo ya procesado para no repetir avisos.
+    val processedUntil = lastEventAt
     while (events.hasNextEvent()) {
       events.getNextEvent(event)
-      if (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND && event.timeStamp >= latestAt) {
-        latestAt = event.timeStamp
+      if (
+        event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND &&
+        event.timeStamp > processedUntil &&
+        event.timeStamp >= lastEventAt
+      ) {
+        lastEventAt = event.timeStamp
         foregroundPackage = event.packageName ?: foregroundPackage
       }
     }
@@ -136,6 +144,12 @@ class FocusBlockerService : Service() {
       gravity = Gravity.CENTER
       setPadding(0, dp(10), 0, 0)
     }
+    val warning = TextView(this).apply {
+      textSize = 16f
+      setTextColor(Color.parseColor("#FFEAA7"))
+      gravity = Gravity.CENTER
+      setPadding(0, dp(18), 0, 0)
+    }
     val left = TextView(this).apply {
       textSize = 15f
       setTextColor(Color.parseColor("#DFE6E9"))
@@ -158,6 +172,7 @@ class FocusBlockerService : Service() {
       addView(cat)
       addView(bubble)
       addView(catName)
+      addView(warning)
       addView(left)
       addView(back)
       addView(home)
@@ -182,6 +197,13 @@ class FocusBlockerService : Service() {
     if (added) {
       overlay = view
       remaining = left
+      val perPenalty = FocusBlocker.WARNINGS_PER_PENALTY
+      val step = FocusBlocker.registerWarning(this) % perPenalty
+      warning.text = if (step == 0) {
+        "¡Castigo! Van $perPenalty avisos: +${FocusBlocker.PENALTY_MINUTES} min de estudio"
+      } else {
+        "Aviso $step de $perPenalty · al tercero, +${FocusBlocker.PENALTY_MINUTES} min"
+      }
     }
   }
 
