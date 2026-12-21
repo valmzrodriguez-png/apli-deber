@@ -7,6 +7,7 @@ class GroupChatMessage {
     required this.createdAt,
     this.isCat = false,
     this.catColor = '',
+    this.pinned = false,
   });
 
   final String id;
@@ -17,9 +18,23 @@ class GroupChatMessage {
   final bool isCat;
   final String catColor;
 
+  /// Mensaje fijado arriba del chat (compartido con todo el grupo).
+  final bool pinned;
+
   String get senderId => memberId;
 
   String get senderName => memberName;
+
+  GroupChatMessage copyWith({bool? pinned}) => GroupChatMessage(
+    id: id,
+    memberId: memberId,
+    memberName: memberName,
+    text: text,
+    createdAt: createdAt,
+    isCat: isCat,
+    catColor: catColor,
+    pinned: pinned ?? this.pinned,
+  );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
@@ -31,6 +46,7 @@ class GroupChatMessage {
     'text': text,
     'createdAt': createdAt.toIso8601String(),
     'isCat': isCat,
+    'pinned': pinned,
   };
 
   factory GroupChatMessage.fromJson(Map<String, dynamic> json) {
@@ -41,8 +57,8 @@ class GroupChatMessage {
     final String senderName =
         (json['senderName'] ?? json['memberName'] ?? 'Estudiante').toString();
     final String text = json['text']?.toString() ?? '';
-    final String catColor =
-        (json['catColor'] ?? json['catStyle'] ?? '').toString();
+    final String catColor = (json['catColor'] ?? json['catStyle'] ?? '')
+        .toString();
     final Object? createdAt = json['createdAt'];
     return GroupChatMessage(
       id: id,
@@ -53,6 +69,7 @@ class GroupChatMessage {
           DateTime.tryParse(createdAt?.toString() ?? '') ?? DateTime.now(),
       isCat: json['isCat'] == true || json['isCat'] == 'true',
       catColor: catColor,
+      pinned: json['pinned'] == true || json['pinned'] == 'true',
     );
   }
 }

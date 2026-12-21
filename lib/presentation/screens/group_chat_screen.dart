@@ -10,7 +10,9 @@ import '../../data/models/cat_style.dart';
 import '../../data/models/group_chat_message.dart';
 import '../../data/models/group_member.dart';
 import '../controllers/activity_controller.dart';
+import '../../services/system_alarm_service.dart';
 import '../controllers/auth_controller.dart';
+import '../widgets/alarm_permissions_dialog.dart';
 import '../widgets/cat_mascot_widget.dart';
 import '../widgets/empty_state.dart';
 import 'group_screen.dart';
@@ -129,9 +131,8 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     return '¡Miau! $name escuchó: "$prompt". Ronroneo aprobado. 🐱';
   }
 
-  GroupMember _catSpeaker(GroupMember cat) => cat.copyWith(
-    name: '${cat.displayCatName} · gato de ${cat.displayName}',
-  );
+  GroupMember _catSpeaker(GroupMember cat) =>
+      cat.copyWith(name: '${cat.displayCatName} · gato de ${cat.displayName}');
 
   Future<bool> _send(
     String rawText, {
@@ -148,11 +149,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     }
     _safeSetState(() => _sending = true);
     try {
-      await controller.sendGroupMessage(
-        text,
-        isCat: isCat,
-        speaker: speaker,
-      );
+      await controller.sendGroupMessage(text, isCat: isCat, speaker: speaker);
       if (!_active) return false;
       final String? error = controller.groupSyncError;
       if (error != null) {
@@ -177,11 +174,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     }
     final bool sent = await _send(prompt);
     if (!sent || !_active) return;
-    await _send(
-      _catReply(cat, prompt),
-      isCat: true,
-      speaker: _catSpeaker(cat),
-    );
+    await _send(_catReply(cat, prompt), isCat: true, speaker: _catSpeaker(cat));
   }
 
   Future<void> _sync() async {
@@ -206,6 +199,207 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     );
   }
 
+  // ---------- Acciones al mantener presionado un mensaje ----------
+
+  Future<void> _showMessageActions(GroupChatMessage message) async {
+    final String? action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (BuildContext sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(
+                message.text,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(sheetContext).textTheme.bodySmall,
+              ),
+            ),
+            ListTile(
+              leading: Icon(
+                message.pinned
+                    ? Icons.push_pin_outlined
+                    : Icons.push_pin_rounded,
+              ),
+              title: Text(message.pinned ? 'Desfijar' : 'Fijar'),
+              onTap: () => Navigator.of(sheetContext).pop('pin'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.alarm_add_rounded),
+              title: const Text('Poner como recordatorio'),
+              onTap: () => Navigator.of(sheetContext).pop('remind'),
+            ),
+            ListTile(
+              leading: Icon(
+                Icons.delete_outline_rounded,
+                color: Theme.of(sheetContext).colorScheme.error,
+              ),
+              title: Text(
+                'Eliminar',
+                style: TextStyle(
+                  color: Theme.of(sheetContext).colorScheme.error,
+                ),
+              ),
+              onTap: () => Navigator.of(sheetContext).pop('delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    final ActivityController controller = context.read<ActivityController>();
+    switch (action) {
+      case 'pin':
+        final String? error = await controller.setGroupMessagePinned(
+          message.id,
+          !message.pinned,
+        );
+        _showMessage(
+          error ??
+              (message.pinned
+                  ? 'Mensaje desfijado.'
+                  : 'Mensaje fijado arriba.'),
+        );
+      case 'remind':
+        await _remindMessage(message);
+      case 'delete':
+        final bool? confirmed = await showDialog<bool>(
+          context: context,
+          builder: (BuildContext dialogContext) => AlertDialog(
+            title: const Text('¿Eliminar mensaje?'),
+            content: const Text(
+              'Se borrará para todos los miembros del grupo.',
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Cancelar'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('Eliminar'),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !mounted) return;
+        final String? error = await controller.deleteGroupMessage(message.id);
+        _showMessage(error ?? 'Mensaje eliminado.');
+    }
+  }
+
+  Future<void> _remindMessage(GroupChatMessage message) async {
+    final ActivityController controller = context.read<ActivityController>();
+    final DateTime now = DateTime.now();
+    final DateTime? date = await showDatePicker(
+      context: context,
+      initialDate: now,
+      firstDate: DateTime(now.year, now.month, now.day),
+      lastDate: now.add(const Duration(days: 365)),
+      helpText: 'Día del recordatorio',
+    );
+    if (date == null || !mounted) return;
+    final TimeOfDay? time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(now.add(const Duration(minutes: 10))),
+      helpText: 'Hora del recordatorio',
+    );
+    if (time == null || !_active) return;
+    final DateTime when = DateTime(
+      date.year,
+      date.month,
+      date.day,
+      time.hour,
+      time.minute,
+    );
+    if (!when.isAfter(DateTime.now())) {
+      _showMessage('Elige una hora en el futuro.');
+      return;
+    }
+    final SystemAlarmResult result = await controller.scheduleMessageReminder(
+      message,
+      when,
+    );
+    if (!mounted) return;
+    _showMessage(result.message);
+    if (result.needsPermissions || !result.didOpen) {
+      await showAlarmPermissionsDialog(
+        context,
+        check: controller.checkAlarmPermissions,
+        request: controller.requestAlarmPermission,
+      );
+    }
+  }
+
+  GroupMember? _speakerFor(
+    GroupChatMessage message,
+    List<GroupMember> members,
+  ) {
+    for (final GroupMember member in members) {
+      if (_memberKey(member.id) == _memberKey(message.memberId)) {
+        return member;
+      }
+    }
+    return null;
+  }
+
+  Widget _buildPinnedBar(List<GroupChatMessage> pinned, ThemeData theme) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.secondaryContainer.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          for (final GroupChatMessage message in pinned.reversed.take(3))
+            InkWell(
+              onLongPress: () => _showMessageActions(message),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.push_pin_rounded,
+                      size: 14,
+                      color: theme.colorScheme.onSecondaryContainer,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '${message.memberName}: ${message.text}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: theme.colorScheme.onSecondaryContainer,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (pinned.length > 3)
+            Text(
+              '+${pinned.length - 3} fijados más',
+              style: TextStyle(
+                fontSize: 10,
+                color: theme.colorScheme.onSecondaryContainer,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildMessage(
     GroupChatMessage message,
     AppUser? user,
@@ -216,88 +410,96 @@ class _GroupChatScreenState extends State<GroupChatScreen>
         user != null &&
         _memberKey(message.memberId) == _memberKey(user.id) &&
         !message.isCat;
-    GroupMember? speaker;
-    for (final GroupMember member in members) {
-      if (_memberKey(member.id) == _memberKey(message.memberId)) {
-        speaker = member;
-        break;
-      }
-    }
+    final GroupMember? speaker = _speakerFor(message, members);
+    // Cada mensaje lleva el gato de quien lo envía; los mensajes de gato ya
+    // incluyen su nombre en memberName.
+    final String header = message.isCat || speaker == null
+        ? message.memberName
+        : '${message.memberName} · 🐾 ${speaker.displayCatName}';
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.sizeOf(context).width * 0.76,
-        ),
-        decoration: BoxDecoration(
-          color: message.isCat
-              ? theme.colorScheme.tertiaryContainer.withValues(alpha: 0.65)
-              : mine
-              ? theme.colorScheme.primary.withValues(alpha: 0.16)
-              : theme.colorScheme.surfaceContainerHighest.withValues(
-                  alpha: 0.6,
-                ),
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(16),
-            topRight: const Radius.circular(16),
-            bottomLeft: Radius.circular(mine ? 16 : 4),
-            bottomRight: Radius.circular(mine ? 4 : 16),
+      child: GestureDetector(
+        onLongPress: () => _showMessageActions(message),
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.sizeOf(context).width * 0.76,
           ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            if (message.isCat) ...<Widget>[
+          decoration: BoxDecoration(
+            color: message.isCat
+                ? theme.colorScheme.tertiaryContainer.withValues(alpha: 0.65)
+                : mine
+                ? theme.colorScheme.primary.withValues(alpha: 0.16)
+                : theme.colorScheme.surfaceContainerHighest.withValues(
+                    alpha: 0.6,
+                  ),
+            borderRadius: BorderRadius.only(
+              topLeft: const Radius.circular(16),
+              topRight: const Radius.circular(16),
+              bottomLeft: Radius.circular(mine ? 16 : 4),
+              bottomRight: Radius.circular(mine ? 4 : 16),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
               SizedBox(
                 width: 30,
                 height: 30,
                 child: CustomPaint(
                   painter: CatMascotPainter(
-                    style: message.catColor.isNotEmpty
-                        ? CatColorStyleInfo.fromId(message.catColor)
-                        : (speaker?.catStyle ?? CatColorStyle.black),
+                    style:
+                        speaker?.catStyle ??
+                        (message.catColor.isNotEmpty
+                            ? CatColorStyleInfo.fromId(message.catColor)
+                            : CatColorStyle.black),
                     isDark: theme.brightness == Brightness.dark,
                     happy: true,
                   ),
                 ),
               ),
               const SizedBox(width: 8),
-            ],
-            Flexible(
-              child: Column(
-                crossAxisAlignment: mine
-                    ? CrossAxisAlignment.end
-                    : CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    message.memberName,
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      color: message.isCat
-                          ? theme.colorScheme.onTertiaryContainer
-                          : mine
-                          ? theme.colorScheme.primary
-                          : theme.colorScheme.onSurfaceVariant,
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: mine
+                      ? CrossAxisAlignment.end
+                      : CrossAxisAlignment.start,
+                  children: <Widget>[
+                    if (message.pinned)
+                      Icon(
+                        Icons.push_pin_rounded,
+                        size: 12,
+                        color: theme.colorScheme.secondary,
+                      ),
+                    Text(
+                      header,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: message.isCat
+                            ? theme.colorScheme.onTertiaryContainer
+                            : mine
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(message.text, style: const TextStyle(fontSize: 12.5)),
-                  const SizedBox(height: 2),
-                  Text(
-                    AppDateUtils.formatTime(message.createdAt.toLocal()),
-                    style: TextStyle(
-                      fontSize: 9.5,
-                      color: theme.colorScheme.onSurfaceVariant,
+                    const SizedBox(height: 2),
+                    Text(message.text, style: const TextStyle(fontSize: 12.5)),
+                    const SizedBox(height: 2),
+                    Text(
+                      AppDateUtils.formatTime(message.createdAt.toLocal()),
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -312,11 +514,10 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     final ActivityController activity = context.watch<ActivityController>();
     final List<GroupMember> members = activity.groupMemberProfiles;
     final List<GroupChatMessage> messages =
-        List<GroupChatMessage>.from(activity.groupMessages)
-          ..sort(
-            (GroupChatMessage a, GroupChatMessage b) =>
-                a.createdAt.compareTo(b.createdAt),
-          );
+        List<GroupChatMessage>.from(activity.groupMessages)..sort(
+          (GroupChatMessage a, GroupChatMessage b) =>
+              a.createdAt.compareTo(b.createdAt),
+        );
     final bool groupActive = _isGroupActive(user);
     final GroupMember? focusedCat = _focusedCat(members);
     final String? error = activity.groupSyncError;
@@ -403,7 +604,10 @@ class _GroupChatScreenState extends State<GroupChatScreen>
                             ),
                             InkWell(
                               onTap: _sync,
-                              child: const Icon(Icons.refresh_rounded, size: 16),
+                              child: const Icon(
+                                Icons.refresh_rounded,
+                                size: 16,
+                              ),
                             ),
                           ],
                         ),
@@ -431,6 +635,13 @@ class _GroupChatScreenState extends State<GroupChatScreen>
                             color: theme.colorScheme.onTertiaryContainer,
                           ),
                         ),
+                      ),
+                    if (messages.any((GroupChatMessage m) => m.pinned))
+                      _buildPinnedBar(
+                        messages
+                            .where((GroupChatMessage m) => m.pinned)
+                            .toList(),
+                        theme,
                       ),
                     Expanded(
                       child: messages.isEmpty
@@ -476,7 +687,10 @@ class _GroupChatScreenState extends State<GroupChatScreen>
                               padding: const EdgeInsets.only(right: 6),
                               child: ActionChip(
                                 label: Text(phrase),
-                                avatar: const Icon(Icons.pets_rounded, size: 15),
+                                avatar: const Icon(
+                                  Icons.pets_rounded,
+                                  size: 15,
+                                ),
                                 onPressed: _sending
                                     ? null
                                     : () => _talkToCat(phrase, members, user),
@@ -502,7 +716,9 @@ class _GroupChatScreenState extends State<GroupChatScreen>
                               labelText: 'Mensaje para el grupo',
                               hintText: 'Escribe algo...',
                               isDense: true,
-                              prefixIcon: Icon(Icons.chat_bubble_outline_rounded),
+                              prefixIcon: Icon(
+                                Icons.chat_bubble_outline_rounded,
+                              ),
                             ),
                           ),
                         ),

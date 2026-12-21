@@ -91,14 +91,17 @@ class GroupSyncService {
     _initialized = true;
     final SharedPreferences preferences = await SharedPreferences.getInstance();
     if (preferences.containsKey(_baseUrlPreference)) {
-      final String storedRawUrl = preferences.getString(_baseUrlPreference) ?? '';
+      final String storedRawUrl =
+          preferences.getString(_baseUrlPreference) ?? '';
       String storedUrl = _cleanBaseUrl(storedRawUrl);
       if (_isKnownWorkerUrl(storedRawUrl) &&
           storedRawUrl.trim() != defaultBaseUrl) {
         storedUrl = defaultBaseUrl;
         await preferences.setString(_baseUrlPreference, storedUrl);
       }
-      _baseUrl = storedUrl.isEmpty ? _cleanBaseUrl(_environmentBaseUrl) : storedUrl;
+      _baseUrl = storedUrl.isEmpty
+          ? _cleanBaseUrl(_environmentBaseUrl)
+          : storedUrl;
     }
     if (preferences.containsKey(_apiKeyPreference)) {
       final String storedKey = (preferences.getString(_apiKeyPreference) ?? '')
@@ -494,10 +497,10 @@ class GroupSyncService {
       if (error.statusCode != 404) rethrow;
       decoded = await _sendDynamic('GET', '/groups/$code/messages');
     }
-    final List<dynamic> raw =
-        decoded is List<dynamic>
+    final List<dynamic> raw = decoded is List<dynamic>
         ? decoded
-        : decoded is Map<String, dynamic> && decoded['messages'] is List<dynamic>
+        : decoded is Map<String, dynamic> &&
+              decoded['messages'] is List<dynamic>
         ? decoded['messages'] as List<dynamic>
         : const <dynamic>[];
     return raw
@@ -515,6 +518,89 @@ class GroupSyncService {
         (GroupChatMessage a, GroupChatMessage b) =>
             a.createdAt.compareTo(b.createdAt),
       );
+  }
+
+  /// Fija o desfija un mensaje para todo el grupo.
+  Future<void> setMessagePinned(
+    String groupCode,
+    String actorId,
+    String messageId,
+    bool pinned,
+  ) async {
+    final String code = _requireCode(groupCode);
+    if (!isRemote) {
+      final List<GroupChatMessage> messages = await _localMessages(code);
+      await _saveLocalMessages(
+        code,
+        messages
+            .map(
+              (GroupChatMessage item) =>
+                  item.id == messageId ? item.copyWith(pinned: pinned) : item,
+            )
+            .toList(),
+      );
+      return;
+    }
+    await _messageChange('POST', code, messageId, <String, dynamic>{
+      'actorId': actorId,
+      'pinned': pinned,
+    });
+  }
+
+  /// Elimina un mensaje del chat para todo el grupo.
+  Future<void> deleteMessage(
+    String groupCode,
+    String actorId,
+    String messageId,
+  ) async {
+    final String code = _requireCode(groupCode);
+    if (!isRemote) {
+      final List<GroupChatMessage> messages = await _localMessages(code);
+      messages.removeWhere((GroupChatMessage item) => item.id == messageId);
+      await _saveLocalMessages(code, messages);
+      return;
+    }
+    try {
+      await _messageChange('DELETE', code, messageId, <String, dynamic>{
+        'actorId': actorId,
+      });
+    } on GroupSyncException catch (error) {
+      // Ya no existe: el resultado es el mismo que eliminarlo.
+      if (error.statusCode == 404 &&
+          error.reason == GroupSyncFailure.validation) {
+        return;
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _messageChange(
+    String method,
+    String code,
+    String messageId,
+    Map<String, dynamic> body,
+  ) async {
+    final String actor = Uri.encodeComponent(body['actorId']?.toString() ?? '');
+    try {
+      await _send(
+        method,
+        '/groups/$code/messages/${Uri.encodeComponent(messageId)}'
+        '?actorId=$actor',
+        body: body,
+      );
+    } on GroupSyncException catch (error) {
+      if (error.statusCode == 405 ||
+          (error.statusCode == 404 &&
+              error.reason == GroupSyncFailure.server)) {
+        throw const GroupSyncException(
+          'El servidor del grupo no permite fijar ni eliminar mensajes. '
+          'Vuelve a desplegar el backend (server/cloudflare_worker.mjs).',
+          statusCode: 405,
+          reason: GroupSyncFailure.server,
+        );
+      }
+      rethrow;
+    }
   }
 
   Future<GroupMember> updateMemberCat(
@@ -555,10 +641,7 @@ class GroupSyncService {
       final Map<String, dynamic> snapshotJson = await _send(
         'POST',
         '/groups/$code/sync',
-        body: <String, dynamic>{
-          'member': memberPayload,
-          'actorId': payload.id,
-        },
+        body: <String, dynamic>{'member': memberPayload, 'actorId': payload.id},
       );
       final GroupSnapshot snapshot = _parseSnapshot(snapshotJson, code);
       final GroupMember stored = snapshot.members.firstWhere(
@@ -569,9 +652,12 @@ class GroupSyncService {
       memberJson = stored.toJson();
     }
     memberJson.putIfAbsent('id', () => payload.id);
-    memberJson.putIfAbsent('catComments', () => payload.catComments
-        .map((GroupCatComment comment) => comment.toJson())
-        .toList());
+    memberJson.putIfAbsent(
+      'catComments',
+      () => payload.catComments
+          .map((GroupCatComment comment) => comment.toJson())
+          .toList(),
+    );
     return GroupMember.fromJson(memberJson);
   }
 
@@ -589,7 +675,9 @@ class GroupSyncService {
     }
     final String clean = text.trim();
     if (clean.isEmpty) {
-      throw const GroupSyncException('Escribe un comentario antes de guardarlo.');
+      throw const GroupSyncException(
+        'Escribe un comentario antes de guardarlo.',
+      );
     }
     final GroupMember sender = _freshMember(member);
     if (sender.id.trim().toLowerCase() != ownerId.toLowerCase()) {
@@ -617,9 +705,7 @@ class GroupSyncService {
             item.id.trim().toLowerCase() == ownerId.toLowerCase(),
       );
       if (index < 0) {
-        throw const GroupSyncException(
-          'Este miembro ya no está en el grupo.',
-        );
+        throw const GroupSyncException('Este miembro ya no está en el grupo.');
       }
       final GroupMember owner = members[index];
       members[index] = owner.copyWith(
@@ -666,6 +752,9 @@ class GroupSyncService {
   }
 
   String _notFoundMessage(String path, String serverMessage) {
+    if (_isMissingChatMessage(path, serverMessage)) {
+      return 'Ese mensaje ya no existe en el chat.';
+    }
     if (_isMissingGroupMessage(serverMessage)) {
       if (path.contains('/cats/')) {
         return 'El gato de ese miembro ya no está disponible. '
@@ -682,6 +771,9 @@ class GroupSyncService {
     }
     return serverMessage;
   }
+
+  bool _isMissingChatMessage(String path, String message) =>
+      path.contains('/messages/') && message.toLowerCase().contains('mensaje');
 
   bool _isMissingGroupMessage(String message) {
     final String lower = message.toLowerCase();
@@ -796,10 +888,12 @@ class GroupSyncService {
         throw GroupSyncException(
           _notFoundMessage(path, message),
           statusCode: 404,
-          reason: _isMissingGroupMessage(message)
+          reason: _isMissingChatMessage(path, message)
+              ? GroupSyncFailure.validation
+              : _isMissingGroupMessage(message)
               ? (path.contains('/cats/') || path.contains('/tasks/')
-                  ? GroupSyncFailure.memberMissing
-                  : GroupSyncFailure.groupMissing)
+                    ? GroupSyncFailure.memberMissing
+                    : GroupSyncFailure.groupMissing)
               : GroupSyncFailure.server,
         );
       }
@@ -912,7 +1006,9 @@ class GroupSyncService {
         uri.port == 0 ||
         (scheme == 'http' && uri.port == 80) ||
         (scheme == 'https' && uri.port == 443);
-    final String authority = usesDefaultPort ? uri.host : '${uri.host}:${uri.port}';
+    final String authority = usesDefaultPort
+        ? uri.host
+        : '${uri.host}:${uri.port}';
     return '$scheme://$authority';
   }
 
@@ -933,9 +1029,8 @@ class GroupSyncService {
       return decoded
           .whereType<Map<dynamic, dynamic>>()
           .map(
-            (Map<dynamic, dynamic> item) => AcademicTask.fromJson(
-              Map<String, dynamic>.from(item),
-            ),
+            (Map<dynamic, dynamic> item) =>
+                AcademicTask.fromJson(Map<String, dynamic>.from(item)),
           )
           .where((AcademicTask task) => task.id.isNotEmpty)
           .toList();
@@ -974,9 +1069,8 @@ class GroupSyncService {
       return decoded
           .whereType<Map<dynamic, dynamic>>()
           .map(
-            (Map<dynamic, dynamic> item) => GroupChatMessage.fromJson(
-              Map<String, dynamic>.from(item),
-            ),
+            (Map<dynamic, dynamic> item) =>
+                GroupChatMessage.fromJson(Map<String, dynamic>.from(item)),
           )
           .where(
             (GroupChatMessage message) =>
@@ -988,12 +1082,16 @@ class GroupSyncService {
     }
   }
 
-  Future<void> _saveLocalMessage(
-    String code,
-    GroupChatMessage message,
-  ) async {
+  Future<void> _saveLocalMessage(String code, GroupChatMessage message) async {
     final List<GroupChatMessage> messages = await _localMessages(code);
     messages.add(message);
+    await _saveLocalMessages(code, messages);
+  }
+
+  Future<void> _saveLocalMessages(
+    String code,
+    List<GroupChatMessage> messages,
+  ) async {
     final List<GroupChatMessage> trimmed = messages.length > 200
         ? messages.sublist(messages.length - 200)
         : messages;
@@ -1015,9 +1113,8 @@ class GroupSyncService {
       return decoded
           .whereType<Map<dynamic, dynamic>>()
           .map(
-            (Map<dynamic, dynamic> item) => GroupMember.fromJson(
-              Map<String, dynamic>.from(item),
-            ),
+            (Map<dynamic, dynamic> item) =>
+                GroupMember.fromJson(Map<String, dynamic>.from(item)),
           )
           .where((GroupMember member) => member.id.isNotEmpty)
           .toList();

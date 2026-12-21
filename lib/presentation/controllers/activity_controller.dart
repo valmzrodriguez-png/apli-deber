@@ -94,9 +94,8 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
   List<GroupCatComment> get myCatComments =>
       List<GroupCatComment>.unmodifiable(_myCatComments);
 
-  String get myCatName => _settings.catName.trim().isEmpty
-      ? 'Gatito'
-      : _settings.catName.trim();
+  String get myCatName =>
+      _settings.catName.trim().isEmpty ? 'Gatito' : _settings.catName.trim();
 
   CatColorStyle get myCatStyle => _settings.catColorStyle;
 
@@ -206,13 +205,13 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
 
     if (accountChanged || groupChanged) {
       _groupSessionGeneration++;
-    _groupRevision = 0;
-    _groupMemberTtlSeconds = 180;
-    _hasGroupSnapshot = false;
-    _groupSyncError = null;
-    _lastGroupSyncFailure = null;
-    _lastGroupSyncAt = null;
-    _pendingGroupDeleteIds.clear();
+      _groupRevision = 0;
+      _groupMemberTtlSeconds = 180;
+      _hasGroupSnapshot = false;
+      _groupSyncError = null;
+      _lastGroupSyncFailure = null;
+      _lastGroupSyncAt = null;
+      _pendingGroupDeleteIds.clear();
 
       _groupMessages = <GroupChatMessage>[];
       _myCatComments = <GroupCatComment>[];
@@ -294,21 +293,24 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
       _groupEventsSubscription?.cancel();
       _groupEventsSubscription = null;
       if (_groupSync.isRemote) {
-        _groupEventsSubscription = _groupSync.groupRevisions(code).listen(
-          (int revision) {
-            if (_disposed) return;
-            if (revision == _groupRevision && !hasPendingGroupChanges) return;
-            refreshGroup();
-          },
-          onError: (Object error) {
-            debugPrint('Evento de grupo interrumpido: $error');
-            if (error is GroupSyncException &&
-                (error.reason == GroupSyncFailure.groupMissing ||
-                    error.reason == GroupSyncFailure.unauthorized)) {
-              unawaited(refreshGroup());
-            }
-          },
-        );
+        _groupEventsSubscription = _groupSync
+            .groupRevisions(code)
+            .listen(
+              (int revision) {
+                if (_disposed) return;
+                if (revision == _groupRevision && !hasPendingGroupChanges)
+                  return;
+                refreshGroup();
+              },
+              onError: (Object error) {
+                debugPrint('Evento de grupo interrumpido: $error');
+                if (error is GroupSyncException &&
+                    (error.reason == GroupSyncFailure.groupMissing ||
+                        error.reason == GroupSyncFailure.unauthorized)) {
+                  unawaited(refreshGroup());
+                }
+              },
+            );
       }
     }
   }
@@ -446,13 +448,11 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
     _hasGroupSnapshot = true;
     _lastGroupSyncAt = DateTime.now();
     final String previousMessageSignature = _messageSignature(_groupMessages);
-    _groupMessages = List<GroupChatMessage>.from(
-      chatMessages ?? snapshot.messages,
-    )
-      ..sort(
-        (GroupChatMessage a, GroupChatMessage b) =>
-            a.createdAt.compareTo(b.createdAt),
-      );
+    _groupMessages =
+        List<GroupChatMessage>.from(chatMessages ?? snapshot.messages)..sort(
+          (GroupChatMessage a, GroupChatMessage b) =>
+              a.createdAt.compareTo(b.createdAt),
+        );
 
     final GroupMember me = _currentGroupMember(user);
     final String meKey = _memberKey(me.id);
@@ -480,9 +480,8 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
           );
     _groupMemberProfiles = memberMap.values.toList()
       ..sort(
-        (GroupMember a, GroupMember b) => a.displayName
-            .toLowerCase()
-            .compareTo(b.displayName.toLowerCase()),
+        (GroupMember a, GroupMember b) =>
+            a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()),
       );
 
     final Map<String, AcademicTask> taskMap = <String, AcademicTask>{};
@@ -539,9 +538,7 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
   Future<GroupSnapshot> _createGroupSnapshot() async {
     final AppUser? user = _currentUser;
     if (user == null) {
-      throw const GroupSyncException(
-        'Inicia sesión antes de crear un grupo.',
-      );
+      throw const GroupSyncException('Inicia sesión antes de crear un grupo.');
     }
     if (!_groupSync.isRemote) {
       throw const GroupSyncException(
@@ -568,9 +565,7 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
   Future<String> prepareGroupCreate() async {
     final AppUser? user = _currentUser;
     if (user == null) {
-      throw const GroupSyncException(
-        'Inicia sesión antes de crear un grupo.',
-      );
+      throw const GroupSyncException('Inicia sesión antes de crear un grupo.');
     }
     final GroupSnapshot snapshot = await _createGroupSnapshot();
     final String code = snapshot.code;
@@ -615,10 +610,7 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
     );
   }
 
-  Future<void> testGroupServer({
-    required String baseUrl,
-    String apiKey = '',
-  }) =>
+  Future<void> testGroupServer({required String baseUrl, String apiKey = ''}) =>
       _groupSync.testConnection(baseUrl: baseUrl, apiKey: apiKey);
 
   Future<void> configureGroupSync({
@@ -631,12 +623,12 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
     await _groupSync.configure(baseUrl: baseUrl, apiKey: apiKey);
     final bool urlChanged = previousBaseUrl != _groupSync.baseUrl;
     _groupSessionGeneration++;
-      _groupRevision = 0;
-      _groupMemberTtlSeconds = 180;
-      _hasGroupSnapshot = false;
-      _groupSyncError = null;
-      _lastGroupSyncFailure = null;
-      _lastGroupSyncAt = null;
+    _groupRevision = 0;
+    _groupMemberTtlSeconds = 180;
+    _hasGroupSnapshot = false;
+    _groupSyncError = null;
+    _lastGroupSyncFailure = null;
+    _lastGroupSyncAt = null;
 
     _pendingGroupDeleteIds.clear();
     _pendingGroupTaskIds.clear();
@@ -734,6 +726,75 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
     }
   }
 
+  /// Fija o desfija un mensaje del chat. Devuelve un error legible o null.
+  Future<String?> setGroupMessagePinned(String messageId, bool pinned) =>
+      _changeGroupMessage(
+        messageId,
+        apply: (List<GroupChatMessage> messages) => messages
+            .map(
+              (GroupChatMessage item) =>
+                  item.id == messageId ? item.copyWith(pinned: pinned) : item,
+            )
+            .toList(),
+        remote: (String code, String actorId) =>
+            _groupSync.setMessagePinned(code, actorId, messageId, pinned),
+      );
+
+  /// Elimina un mensaje del chat para todo el grupo.
+  Future<String?> deleteGroupMessage(String messageId) => _changeGroupMessage(
+    messageId,
+    apply: (List<GroupChatMessage> messages) => messages
+        .where((GroupChatMessage item) => item.id != messageId)
+        .toList(),
+    remote: (String code, String actorId) =>
+        _groupSync.deleteMessage(code, actorId, messageId),
+  );
+
+  Future<String?> _changeGroupMessage(
+    String messageId, {
+    required List<GroupChatMessage> Function(List<GroupChatMessage>) apply,
+    required Future<void> Function(String code, String actorId) remote,
+  }) async {
+    final AppUser? user = _currentUser;
+    final String? code = user?.groupCode;
+    if (user == null || code == null || code.isEmpty) {
+      return 'No hay un grupo activo.';
+    }
+    final List<GroupChatMessage> previous = _groupMessages;
+    _groupMessages = apply(_groupMessages);
+    _notifySafe();
+    try {
+      await remote(code, _currentGroupMember(user).id);
+      return null;
+    } catch (error) {
+      if (_disposed) return null;
+      _groupMessages = previous;
+      _notifySafe();
+      debugPrint('No se pudo cambiar el mensaje $messageId: $error');
+      return _friendlyGroupError(error);
+    }
+  }
+
+  /// Programa un recordatorio a partir de un mensaje del chat reutilizando el
+  /// módulo de alarmas (alarma interna o app de Reloj según la configuración).
+  Future<SystemAlarmResult> scheduleMessageReminder(
+    GroupChatMessage message,
+    DateTime when,
+  ) {
+    final String text = message.text.trim();
+    final String label = text.length > 60 ? '${text.substring(0, 60)}…' : text;
+    return _systemAlarms.scheduleTaskAlarm(
+      id: newNotificationId(),
+      time: when,
+      label: '💬 ${message.memberName}: $label',
+      target: alarmTarget,
+      skipClockUi: _settings.clockSkipUi,
+      tone: _settings.alarmSound,
+      customPath: _settings.customAlarmPath,
+      vibration: _settings.vibrationEnabled,
+    );
+  }
+
   Future<void> updateMyCat({
     required String name,
     required CatColorStyle style,
@@ -742,10 +803,9 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
     final String? code = user?.groupCode;
     if (user == null || code == null || code.isEmpty) return;
     final String clean = name.trim().isEmpty ? 'Gatito' : name.trim();
-    _settings = _settings.copyWith(
-      catName: clean,
-      catColorStyle: style,
-    ).sanitized();
+    _settings = _settings
+        .copyWith(catName: clean, catColorStyle: style)
+        .sanitized();
     await _storage?.saveSettings(_settings);
     _notifySafe();
     try {
@@ -837,11 +897,10 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
     )) {
       return List<GroupCatComment>.from(current);
     }
-    return <GroupCatComment>[...current, comment]
-      ..sort(
-        (GroupCatComment a, GroupCatComment b) =>
-            a.createdAt.compareTo(b.createdAt),
-      );
+    return <GroupCatComment>[...current, comment]..sort(
+      (GroupCatComment a, GroupCatComment b) =>
+          a.createdAt.compareTo(b.createdAt),
+    );
   }
 
   void _upsertMemberProfile(GroupMember member) {
@@ -855,9 +914,8 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
       _groupMemberProfiles.add(member);
     }
     _groupMemberProfiles.sort(
-      (GroupMember a, GroupMember b) => a.displayName
-          .toLowerCase()
-          .compareTo(b.displayName.toLowerCase()),
+      (GroupMember a, GroupMember b) =>
+          a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()),
     );
   }
 
@@ -877,9 +935,7 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
       }
       try {
         final AcademicTask synced = await _groupSync.upsertTask(code, task);
-        _replaceTask(
-          user == null ? synced : _localizeGroupTask(synced, user),
-        );
+        _replaceTask(user == null ? synced : _localizeGroupTask(synced, user));
         _pendingGroupTaskIds.remove(taskId);
       } catch (error) {
         _groupSyncError = _friendlyGroupError(error);
@@ -985,14 +1041,16 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
   }
 
   String _messageSignature(List<GroupChatMessage> messages) {
-    final List<String> parts = messages
-        .map(
-          (GroupChatMessage message) =>
-              '${message.id}|${message.memberId}|${message.text}|'
-              '${message.isCat}|${message.createdAt.toIso8601String()}',
-        )
-        .toList()
-      ..sort();
+    final List<String> parts =
+        messages
+            .map(
+              (GroupChatMessage message) =>
+                  '${message.id}|${message.memberId}|${message.text}|'
+                  '${message.isCat}|${message.pinned}|'
+                  '${message.createdAt.toIso8601String()}',
+            )
+            .toList()
+          ..sort();
     return parts.join(';');
   }
 
@@ -1334,12 +1392,32 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
   int newNotificationId() =>
       DateTime.now().microsecondsSinceEpoch.remainder(2147483647);
 
-  Future<SystemAlarmResult> openSystemAlarmFor(AcademicTask task) {
-    return _systemAlarms.openClockAlarm(
+  AlarmTarget get alarmTarget => AlarmTarget.fromId(_settings.alarmTarget);
+
+  /// Crea la alarma de la tarea (nombre de la tarea como etiqueta) según la
+  /// preferencia del usuario: alarma interna o app de Reloj.
+  Future<SystemAlarmResult> scheduleAlarmFor(
+    AcademicTask task, {
+    bool interactive = true,
+  }) {
+    return _systemAlarms.scheduleTaskAlarm(
+      id: task.notificationId,
       time: task.dueAt,
       label: task.title,
+      target: alarmTarget,
+      skipClockUi: _settings.clockSkipUi,
+      tone: _settings.alarmSound,
+      customPath: _settings.customAlarmPath,
+      vibration: _settings.vibrationEnabled,
+      interactive: interactive,
     );
   }
+
+  Future<AlarmPermissionState> checkAlarmPermissions() =>
+      _systemAlarms.checkPermissions();
+
+  Future<void> requestAlarmPermission(AlarmPermission permission) =>
+      _systemAlarms.requestPermission(permission);
 
   Future<void> refreshHomeWidget() async {
     final DateTime today = DateTime.now();
@@ -1351,7 +1429,15 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
   }
 
   Future<void> _scheduleReminder(AcademicTask task) async {
-    if (task.alarmEnabled) return;
+    if (task.alarmEnabled) {
+      // Re-sincroniza la alarma interna (al editar, reabrir o iniciar la app).
+      // Nunca abre el Reloj aquí: eso solo ocurre al guardar desde la pantalla.
+      if (alarmTarget == AlarmTarget.app &&
+          task.dueAt.isAfter(DateTime.now())) {
+        await scheduleAlarmFor(task, interactive: false);
+      }
+      return;
+    }
     final Subject? subject = subjectById(task.subjectId);
     DateTime when = task.reminderDate;
     final DateTime now = DateTime.now();
@@ -1391,6 +1477,7 @@ class ActivityController extends ChangeNotifier with FrameSafeNotifier {
 
   Future<void> _cancelTaskReminders(int id) async {
     await _notifications.cancel(id);
+    await _systemAlarms.cancelAlarm(id);
     await _notifications.cancel(_followUpReminderId(id));
   }
 

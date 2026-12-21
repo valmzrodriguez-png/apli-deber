@@ -11,6 +11,8 @@ class AppSettings {
         '¡Hola! Recuerda entregar "{task}" de {subject}.',
     this.vibrationEnabled = true,
     this.alarmsEnabled = true,
+    this.alarmTarget = 'app',
+    this.clockSkipUi = false,
     this.widgetColorValue = 0xFF5B4BDB,
     this.widgetSize = 'medium',
     this.widgetShowTasks = true,
@@ -45,6 +47,12 @@ class AppSettings {
   final String reminderMessageTemplate;
   final bool vibrationEnabled;
   final bool alarmsEnabled;
+
+  /// 'app': alarma interna de ApliDeber. 'clock': app de Reloj del teléfono.
+  final String alarmTarget;
+
+  /// Crear la alarma en Reloj sin pedir confirmación (EXTRA_SKIP_UI).
+  final bool clockSkipUi;
   final int widgetColorValue;
   final String widgetSize;
   final bool widgetShowTasks;
@@ -71,6 +79,8 @@ class AppSettings {
       reminderMessageTemplate: reminderMessageTemplate,
       vibrationEnabled: vibrationEnabled,
       alarmsEnabled: alarmsEnabled,
+      alarmTarget: alarmTarget == 'clock' ? 'clock' : 'app',
+      clockSkipUi: clockSkipUi,
       widgetColorValue: AppConstants.subjectColors.contains(widgetColorValue)
           ? widgetColorValue
           : AppConstants.subjectColors.first,
@@ -105,6 +115,8 @@ class AppSettings {
       'reminderMessageTemplate': reminderMessageTemplate,
       'vibrationEnabled': vibrationEnabled,
       'alarmsEnabled': alarmsEnabled,
+      'alarmTarget': alarmTarget,
+      'clockSkipUi': clockSkipUi,
       'widgetColorValue': widgetColorValue,
       'widgetSize': widgetSize,
       'widgetShowTasks': widgetShowTasks,
@@ -127,6 +139,8 @@ class AppSettings {
           '¡Hola! Recuerda entregar "{task}" de {subject}.',
       vibrationEnabled: json['vibrationEnabled'] as bool? ?? true,
       alarmsEnabled: json['alarmsEnabled'] as bool? ?? true,
+      alarmTarget: json['alarmTarget'] as String? ?? 'app',
+      clockSkipUi: json['clockSkipUi'] as bool? ?? false,
       widgetColorValue:
           (json['widgetColorValue'] as num?)?.toInt() ??
           AppConstants.subjectColors.first,
@@ -148,6 +162,8 @@ class AppSettings {
     String? reminderMessageTemplate,
     bool? vibrationEnabled,
     bool? alarmsEnabled,
+    String? alarmTarget,
+    bool? clockSkipUi,
     int? widgetColorValue,
     String? widgetSize,
     bool? widgetShowTasks,
@@ -168,6 +184,8 @@ class AppSettings {
           reminderMessageTemplate ?? this.reminderMessageTemplate,
       vibrationEnabled: vibrationEnabled ?? this.vibrationEnabled,
       alarmsEnabled: alarmsEnabled ?? this.alarmsEnabled,
+      alarmTarget: alarmTarget ?? this.alarmTarget,
+      clockSkipUi: clockSkipUi ?? this.clockSkipUi,
       widgetColorValue: widgetColorValue ?? this.widgetColorValue,
       widgetSize: widgetSize ?? this.widgetSize,
       widgetShowTasks: widgetShowTasks ?? this.widgetShowTasks,

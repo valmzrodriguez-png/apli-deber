@@ -114,6 +114,10 @@ URLs de ese Worker se normalizan automáticamente.
 - `GET|POST /groups/:code/messages` — body `{ "message": ..., "actorId": ... }`;
   el remitente se toma del `actorId`, debe pertenecer al grupo y `isCat` es
   opcional.
+- `POST /groups/:code/messages/:id` — body `{ "pinned": true|false, "actorId": ... }`;
+  fija o desfija el mensaje para todo el grupo.
+- `DELETE /groups/:code/messages/:id?actorId=...` — elimina el mensaje para
+  todo el grupo. Ambos requieren que `actorId` sea miembro del grupo.
 - `POST /groups/:code/cats/:memberId/comments` — body
   `{ "comment": ..., "actorId": ... }`; el autor se toma del `actorId`, debe
   coincidir con `:memberId`, pertenecer al grupo y el dueño debe seguir en el

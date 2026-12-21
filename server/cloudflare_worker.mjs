@@ -134,7 +134,36 @@ function normalizeMessage(raw) {
     text,
     createdAt: parseDate(raw.createdAt) || nowIso(),
     isCat: raw.isCat === true,
+    pinned: raw.pinned === true,
   };
+}
+
+/// Fija/desfija (pinned = true/false) o elimina (pinned = null) un mensaje.
+/// Cualquier miembro del grupo puede hacerlo.
+function applyMessageChange(group, messageId, actorId, pinned) {
+  if (!actorId || !group.members[actorId]) {
+    return {
+      status: 403,
+      error: 'Solo los miembros del grupo pueden cambiar mensajes.',
+    };
+  }
+  const messages = Array.isArray(group.messages) ? group.messages : [];
+  const index = messages.findIndex((item) => item.id === messageId);
+  if (index < 0) {
+    return { status: 404, error: 'El mensaje no existe o ya fue eliminado.' };
+  }
+  let body;
+  if (pinned === null) {
+    messages.splice(index, 1);
+    body = { ok: true };
+  } else {
+    messages[index] = { ...messages[index], pinned };
+    body = messages[index];
+  }
+  group.messages = messages;
+  group.updatedAt = nowIso();
+  group.revision += 1;
+  return { body };
 }
 
 function normalizeComment(raw) {
@@ -555,6 +584,29 @@ export class GroupRoom {
         group.revision += 1;
         await this.commit(group);
         return json(message);
+      }
+      if ((request.method === 'POST' || request.method === 'DELETE') && itemId) {
+        let body = {};
+        try {
+          body = await request.json();
+        } catch {
+          body = {};
+        }
+        const actorId = String(
+          url.searchParams.get('actorId') ||
+            body.actorId ||
+            request.headers.get('X-Actor-Id') ||
+            '',
+        ).trim();
+        const result = applyMessageChange(
+          group,
+          itemId,
+          actorId,
+          request.method === 'DELETE' ? null : body.pinned === true,
+        );
+        if (result.error) return json({ error: result.error }, result.status);
+        await this.commit(group);
+        return json(result.body);
       }
     }
 

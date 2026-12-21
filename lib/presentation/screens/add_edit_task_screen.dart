@@ -12,6 +12,7 @@ import '../controllers/auth_controller.dart';
 import '../../services/notification_service.dart';
 import '../../services/system_alarm_service.dart';
 import '../controllers/settings_controller.dart';
+import '../widgets/alarm_permissions_dialog.dart';
 import '../widgets/empty_state.dart';
 
 Future<void> showTaskEditor(
@@ -329,9 +330,13 @@ class _AddEditTaskScreenState extends State<AddEditTaskScreen> {
                         ? (bool value) => setState(() => _alarmEnabled = value)
                         : null,
                     title: const Text('Alarma activa'),
-                    subtitle: const Text(
-                      'Abre la app de Reloj del teléfono para crear la alarma '
-                      'con la hora y el nombre de esta tarea.',
+                    subtitle: Text(
+                      context.watch<ActivityController>().alarmTarget ==
+                              AlarmTarget.clock
+                          ? 'Crea la alarma en la app de Reloj del teléfono '
+                                'con la hora y el nombre de esta tarea.'
+                          : 'Suena a la hora de la tarea con su nombre, '
+                                'aunque la app esté cerrada o la pantalla bloqueada.',
                     ),
                     secondary: const Icon(Icons.alarm_rounded),
                   ),
@@ -356,9 +361,15 @@ class _AddEditTaskScreenState extends State<AddEditTaskScreen> {
                   Expanded(
                     child: Text(
                       _alarmEnabled
-                          ? 'Al guardar, ApliDeber abrirá la app de Reloj del teléfono '
-                              'con la hora y el nombre de la tarea. Confirma la alarma allí.'
-                          : 'Programaremos una notificación local para recordarte esta tarea. '
+                          ? (context.watch<ActivityController>().alarmTarget ==
+                                    AlarmTarget.clock
+                                ? 'Al guardar, ApliDeber abrirá la app de Reloj con la hora '
+                                      'y el nombre de la tarea. Si no hay un Reloj compatible, '
+                                      'usará su propia alarma automáticamente.'
+                                : 'Al guardar, ApliDeber programará una alarma con el nombre '
+                                      'de la tarea. Sonará con la pantalla bloqueada o la app '
+                                      'cerrada (no con el teléfono apagado).')
+                          :'Programaremos una notificación local para recordarte esta tarea. '
                               'En Android necesitas permitir notificaciones y alarmas exactas.',
                       style: TextStyle(
                         fontSize: 12,
@@ -453,6 +464,22 @@ class _AddEditTaskScreenState extends State<AddEditTaskScreen> {
       return;
     }
 
+    final ActivityController activity = context.read<ActivityController>();
+    if (_alarmEnabled && activity.alarmTarget == AlarmTarget.app) {
+      final AlarmPermissionState permissions =
+          await activity.checkAlarmPermissions();
+      if (!permissions.allGranted && mounted) {
+        await showAlarmPermissionsDialog(
+          context,
+          initial: permissions,
+          check: activity.checkAlarmPermissions,
+          request: activity.requestAlarmPermission,
+          continueLabel: 'Guardar tarea',
+        );
+        if (!mounted) return;
+      }
+    }
+
     if (!_alarmEnabled) {
       final SchedulePermissionStatus permissionStatus =
           await NotificationService.instance.requestPermissionsAndCheck();
@@ -513,22 +540,78 @@ class _AddEditTaskScreenState extends State<AddEditTaskScreen> {
       if (!mounted) return;
       SystemAlarmResult? alarmResult;
       if (_alarmEnabled) {
-        alarmResult = await controller.openSystemAlarmFor(savedTask);
+        alarmResult = await _scheduleAlarmWithRetry(controller, savedTask);
       }
       if (!mounted) return;
       navigator.pop();
-      final String message = switch (alarmResult?.didOpen) {
+      final String message = switch (alarmResult) {
         null => existing == null
             ? 'Tarea creada y recordatorio programado.'
             : 'Tarea actualizada.',
-        true => 'Tarea guardada. Confirma la alarma en Reloj.',
-        false => alarmResult!.message,
+        final SystemAlarmResult result when result.didOpen =>
+          result.needsPermissions && result.isScheduled
+              ? '${result.message} Algunos permisos siguen desactivados: '
+                    'revísalos en Ajustes > Alarmas.'
+              : result.message,
+        _ => 'Tarea guardada sin alarma.',
       };
       messenger.showSnackBar(SnackBar(content: Text(message)));
     } catch (_) {
       if (!mounted) return;
       setState(() => _saving = false);
       _showMessage('No se pudo guardar la tarea. Inténtalo de nuevo.');
+    }
+  }
+
+  /// Programa la alarma; si falla, ofrece reintentar o revisar permisos en
+  /// lugar de mostrar un error genérico.
+  Future<SystemAlarmResult?> _scheduleAlarmWithRetry(
+    ActivityController controller,
+    AcademicTask task,
+  ) async {
+    while (true) {
+      final SystemAlarmResult result = await controller.scheduleAlarmFor(task);
+      if (result.didOpen || !mounted) return result;
+      final String? choice = await showDialog<String>(
+        context: context,
+        builder: (BuildContext dialogContext) => AlertDialog(
+          icon: const Icon(Icons.alarm_off_rounded),
+          title: const Text('No se pudo crear la alarma'),
+          content: Text(
+            '${result.message}\n\nLa tarea "${task.title}" ya está guardada.',
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop('skip'),
+              child: const Text('Continuar sin alarma'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop('permissions'),
+              child: const Text('Configurar permisos'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop('retry'),
+              child: const Text('Reintentar'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return result;
+      switch (choice) {
+        case 'retry':
+          continue;
+        case 'permissions':
+          await showAlarmPermissionsDialog(
+            context,
+            check: controller.checkAlarmPermissions,
+            request: controller.requestAlarmPermission,
+            continueLabel: 'Reintentar',
+          );
+          if (!mounted) return result;
+          continue;
+        default:
+          return result;
+      }
     }
   }
 

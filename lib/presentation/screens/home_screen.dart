@@ -9,6 +9,7 @@ import '../../data/models/subject.dart';
 import '../controllers/activity_controller.dart';
 import '../controllers/auth_controller.dart';
 import '../widgets/empty_state.dart';
+import '../widgets/focus_cat_card.dart';
 import '../widgets/progress_overview_card.dart';
 import '../widgets/section_header.dart';
 import '../widgets/task_tile.dart';
@@ -112,6 +113,7 @@ class HomeScreen extends StatelessWidget {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 110),
           children: <Widget>[
+            const FocusCatCard(),
             ProgressOverviewCard(
               dailyProgress: dailyProgress,
               weeklyProgress: weeklyProgress,

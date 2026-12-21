@@ -7,6 +7,7 @@ import 'package:aplideber/data/models/subject.dart';
 import 'package:aplideber/presentation/controllers/activity_controller.dart';
 import 'package:aplideber/presentation/controllers/auth_controller.dart';
 import 'package:aplideber/presentation/controllers/cat_position_controller.dart';
+import 'package:aplideber/presentation/controllers/focus_controller.dart';
 import 'package:aplideber/presentation/controllers/settings_controller.dart';
 import 'package:aplideber/presentation/controllers/study_controller.dart';
 import 'package:aplideber/presentation/screens/settings_screen.dart';
@@ -81,6 +82,7 @@ void main() {
     final StudyController study = StudyController();
     await study.initialize();
     final CatPositionController catPosition = CatPositionController();
+    final FocusController focus = FocusController();
     await catPosition.initialize();
 
     return MultiProvider(
@@ -92,6 +94,7 @@ void main() {
         ChangeNotifierProvider<CatPositionController>.value(
           value: catPosition,
         ),
+        ChangeNotifierProvider<FocusController>.value(value: focus),
       ],
       child: const ApliDeberApp(),
     );

@@ -130,7 +130,36 @@ function normalizeMessage(raw) {
     text,
     createdAt: normalizeDate(raw.createdAt),
     isCat: raw.isCat === true,
+    pinned: raw.pinned === true,
   };
+}
+
+/// Fija/desfija (pinned = true/false) o elimina (pinned = null) un mensaje.
+/// Cualquier miembro del grupo puede hacerlo.
+function applyMessageChange(group, messageId, actorId, pinned) {
+  if (!actorId || !group.members[actorId]) {
+    return {
+      status: 403,
+      error: 'Solo los miembros del grupo pueden cambiar mensajes.',
+    };
+  }
+  const messages = Array.isArray(group.messages) ? group.messages : [];
+  const index = messages.findIndex((item) => item.id === messageId);
+  if (index < 0) {
+    return { status: 404, error: 'El mensaje no existe o ya fue eliminado.' };
+  }
+  let body;
+  if (pinned === null) {
+    messages.splice(index, 1);
+    body = { ok: true };
+  } else {
+    messages[index] = { ...messages[index], pinned };
+    body = messages[index];
+  }
+  group.messages = messages;
+  group.updatedAt = nowIso();
+  group.revision += 1;
+  return { body };
 }
 
 function normalizeComment(raw) {
@@ -773,6 +802,26 @@ async function routeRequest(req, res) {
     }
     if (req.method === 'POST' && !itemId) {
       await handleMessagePost(req, res, group, headerActorId);
+      return;
+    }
+    if ((req.method === 'POST' || req.method === 'DELETE') && itemId) {
+      const body = await readJson(req);
+      const actorId = String(
+        url.searchParams.get('actorId') || body.actorId || headerActorId || '',
+      ).trim();
+      const result = applyMessageChange(
+        group,
+        itemId,
+        actorId,
+        req.method === 'DELETE' ? null : body.pinned === true,
+      );
+      if (result.error) {
+        send(res, result.status, { error: result.error });
+        return;
+      }
+      persistNow();
+      broadcastRevision(group);
+      send(res, 200, result.body);
       return;
     }
   }

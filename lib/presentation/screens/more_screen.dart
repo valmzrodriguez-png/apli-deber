@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../data/models/app_user.dart';
 import '../controllers/activity_controller.dart';
 import '../controllers/auth_controller.dart';
+import 'focus_mode_screen.dart';
 import 'group_screen.dart';
 import 'profile_screen.dart';
 import 'settings_screen.dart';
@@ -178,6 +179,13 @@ class MoreScreen extends StatelessWidget {
             title: 'Mi perfil',
             subtitle: 'Nombre, correo y grupo',
             onTap: () => _open(context, const ProfileScreen()),
+          ),
+          _MenuTile(
+            icon: Icons.self_improvement_rounded,
+            color: const Color(0xFFA29BFE),
+            title: 'Modo estudio',
+            subtitle: 'Temporizador, apps bloqueadas y tu gato',
+            onTap: () => _open(context, const FocusModeScreen()),
           ),
           const SizedBox(height: 22),
           Container(

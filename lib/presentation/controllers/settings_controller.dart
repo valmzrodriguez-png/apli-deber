@@ -74,6 +74,14 @@ class SettingsController extends ChangeNotifier with FrameSafeNotifier {
     await update(_settings.copyWith(alarmsEnabled: enabled));
   }
 
+  Future<void> setAlarmTarget(String target) async {
+    await update(_settings.copyWith(alarmTarget: target));
+  }
+
+  Future<void> setClockSkipUi(bool value) async {
+    await update(_settings.copyWith(clockSkipUi: value));
+  }
+
   Future<void> setWidgetColor(int colorValue) async {
     await update(_settings.copyWith(widgetColorValue: colorValue));
   }

@@ -52,21 +52,40 @@ class _FakeNotificationService extends NotificationService {
 }
 
 class _FakeSystemAlarmService implements SystemAlarmService {
+  final List<int> ids = <int>[];
   final List<DateTime> times = <DateTime>[];
   final List<String> labels = <String>[];
+  final List<bool> interactiveCalls = <bool>[];
+  final List<int> cancelled = <int>[];
 
   @override
-  Future<SystemAlarmResult> openClockAlarm({
+  Future<SystemAlarmResult> scheduleTaskAlarm({
+    required int id,
     required DateTime time,
     required String label,
+    AlarmTarget target = AlarmTarget.app,
+    bool skipClockUi = false,
+    String tone = 'alarma',
+    String customPath = '',
+    bool vibration = true,
+    bool interactive = true,
   }) async {
+    ids.add(id);
     times.add(time);
     labels.add(label);
-    return const SystemAlarmResult(
-      status: SystemAlarmStatus.opened,
-      message: 'Reloj abierto',
-    );
+    interactiveCalls.add(interactive);
+    return SystemAlarmResult.scheduled(time);
   }
+
+  @override
+  Future<void> cancelAlarm(int id) async => cancelled.add(id);
+
+  @override
+  Future<AlarmPermissionState> checkPermissions() async =>
+      AlarmPermissionState.granted;
+
+  @override
+  Future<void> requestPermission(AlarmPermission permission) async {}
 }
 
 class _FakeHomeWidgetService extends HomeWidgetService {
@@ -232,7 +251,7 @@ void main() {
     },
   );
 
-  test('las alarmas se delegan al Reloj y no programan avisos internos', () async {
+  test('las tareas con alarma usan la alarma nativa y no avisos normales', () async {
     await controller.completeOnboarding(<Subject>[math]);
     final DateTime dueAt = DateTime.now().add(const Duration(days: 1));
     final AcademicTask alarmTask = buildTask(
@@ -263,12 +282,20 @@ void main() {
     expect(normal.sound, isTrue);
     expect(normal.vibration, isTrue);
 
-    final SystemAlarmResult result = await controller.openSystemAlarmFor(
+    // Al agregarla se sincroniza en segundo plano (sin abrir el Reloj).
+    expect(systemAlarms.interactiveCalls, <bool>[false]);
+    expect(systemAlarms.ids, <int>[11]);
+
+    final SystemAlarmResult result = await controller.scheduleAlarmFor(
       alarmTask,
     );
-    expect(result.didOpen, isTrue);
-    expect(systemAlarms.times, <DateTime>[dueAt]);
-    expect(systemAlarms.labels, <String>['Tarea task-alarm']);
+    expect(result.isScheduled, isTrue);
+    expect(systemAlarms.interactiveCalls.last, isTrue);
+    expect(systemAlarms.times.last, dueAt);
+    expect(systemAlarms.labels.last, 'Tarea task-alarm');
+
+    await controller.deleteTask('task-alarm');
+    expect(systemAlarms.cancelled, contains(11));
   });
 
   test('calcula progreso por día y por semana', () async {

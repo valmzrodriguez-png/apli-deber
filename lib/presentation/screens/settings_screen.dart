@@ -9,7 +9,9 @@ import '../../data/models/app_user.dart';
 import '../../data/models/cat_style.dart';
 import '../../services/alarm_sound_service.dart';
 import '../../services/notification_service.dart';
+import '../controllers/activity_controller.dart';
 import '../controllers/auth_controller.dart';
+import '../widgets/alarm_permissions_dialog.dart';
 import '../controllers/settings_controller.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -52,6 +54,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
       status: status,
       onOpenSettings: () =>
           NotificationService.instance.openSystemSettings(status),
+    );
+  }
+
+  Future<void> _reviewAlarmPermissions() async {
+    final ActivityController activity = context.read<ActivityController>();
+    await showAlarmPermissionsDialog(
+      context,
+      check: activity.checkAlarmPermissions,
+      request: activity.requestAlarmPermission,
+      continueLabel: 'Listo',
     );
   }
 
@@ -236,6 +248,65 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   'Programa alarmas exactas para tareas marcadas como importantes.',
                 ),
                 secondary: const Icon(Icons.alarm_rounded),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Dónde crear la alarma',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              SegmentedButton<String>(
+                segments: const <ButtonSegment<String>>[
+                  ButtonSegment<String>(
+                    value: 'app',
+                    icon: Icon(Icons.pets_rounded),
+                    label: Text('ApliDeber'),
+                  ),
+                  ButtonSegment<String>(
+                    value: 'clock',
+                    icon: Icon(Icons.access_alarm_rounded),
+                    label: Text('App Reloj'),
+                  ),
+                ],
+                selected: <String>{settings.alarmTarget},
+                onSelectionChanged: (Set<String> value) async {
+                  await controller.setAlarmTarget(value.first);
+                  if (value.first == 'app') await _reviewAlarmPermissions();
+                },
+              ),
+              const SizedBox(height: 6),
+              Text(
+                settings.alarmTarget == 'clock'
+                    ? 'Se crea en el Reloj del teléfono con el nombre de la tarea. '
+                          'Si tu teléfono no tiene un Reloj compatible, ApliDeber '
+                          'usará su propia alarma. Las alarmas del Reloj no se '
+                          'borran solas al eliminar la tarea.'
+                    : 'Recomendado. ApliDeber hace sonar la alarma con el nombre '
+                          'de la tarea aunque la app esté cerrada o la pantalla '
+                          'bloqueada, y la quita si borras o completas la tarea.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              if (settings.alarmTarget == 'clock')
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  value: settings.clockSkipUi,
+                  onChanged: controller.setClockSkipUi,
+                  title: const Text('Crear sin confirmar en Reloj'),
+                  subtitle: const Text(
+                    'La alarma se guarda directamente, sin abrir la pantalla '
+                    'del Reloj (algunos fabricantes lo ignoran).',
+                  ),
+                  secondary: const Icon(Icons.flash_on_rounded),
+                ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.verified_user_rounded),
+                title: const Text('Revisar permisos de alarma'),
+                subtitle: const Text(
+                  'Notificaciones, alarmas exactas, pantalla completa y batería.',
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: _reviewAlarmPermissions,
               ),
             ],
           ),
